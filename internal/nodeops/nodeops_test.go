@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,8 @@ type fakeHost struct {
 	fail []string
 	// onCall runs for every command.
 	onCall func(argv []string)
+	// madison answers apt-cache madison nodejs.
+	madison func() string
 
 	dist *fakeDist
 }
@@ -138,6 +141,8 @@ func (h *fakeHost) run(_ context.Context, c runner.Command) (int, error) {
 		if len(q) > 1 {
 			h.units[argv[2]] = q[1:]
 		}
+	case argv[0] == "/usr/bin/apt-cache" && h.madison != nil:
+		write(h.madison())
 	case argv[0] == "/usr/bin/dpkg-query":
 		if v := h.versions["dpkg:nodejs"]; v != "" {
 			write("ii \t" + v + "\n")
@@ -716,15 +721,21 @@ func defaultHost(t *testing.T, file, content string) *fakeHost {
 	// A PHP worker doesn't run node and isn't restarted.
 	h.write("etc/supervisor/conf.d/queue.conf", "[program:queue]\ncommand=/usr/bin/php /home/acme/site/artisan queue:work\n", 0o644)
 	h.status["queue"] = []string{"queue   RUNNING   pid 11\n"}
-	h.onCall = func(argv []string) {
-		if strings.Join(argv, " ") == "/usr/bin/apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold install nodejs" {
-			src := h.read(file)
-			switch {
-			case strings.Contains(src, "node_22.x"):
-				h.versions["/usr/bin/node"] = "22.12.0"
-			case strings.Contains(src, "node_20.x"):
-				h.versions["/usr/bin/node"] = "20.18.1"
+	// The source offers its major's releases, and Ubuntu its own older nodejs.
+	h.madison = func() string {
+		out := ""
+		for _, v := range []string{"22.12.0-1nodesource1", "22.11.0-1nodesource1", "20.18.1-1nodesource1", "20.17.0-1nodesource1"} {
+			major := v[:2]
+			if src := h.read(file); strings.Contains(src, "node_"+major+".x ") || strings.Contains(src, "node_"+major+".x\n") {
+				out += fmt.Sprintf("    nodejs | %s | https://deb.nodesource.com/node_%s.x nodistro/main amd64 Packages\n", v, major)
 			}
+		}
+		return out + "    nodejs | 12.22.9~dfsg-1ubuntu3 | http://archive.ubuntu.com/ubuntu jammy/universe amd64 Packages\n"
+	}
+	h.onCall = func(argv []string) {
+		if pkg, ok := strings.CutPrefix(strings.Join(argv, " "), "/usr/bin/apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold install nodejs="); ok {
+			h.versions["/usr/bin/node"], _, _ = strings.Cut(pkg, "-")
+			h.versions["dpkg:nodejs"] = pkg
 		}
 	}
 	return h
@@ -734,16 +745,21 @@ func TestDefaultSwitch(t *testing.T) {
 	sources := []struct{ file, content string }{
 		{"etc/apt/sources.list.d/nodesource.list", "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main\n"},
 		{"etc/apt/sources.list.d/nodesource.sources", "Types: deb\nURIs: https://deb.nodesource.com/node_20.x\nSuites: nodistro\nComponents: main\nSigned-By: /usr/share/keyrings/nodesource.gpg\n"},
+		// NodeSource's older layout: one suite per release, an older key.
+		{"etc/apt/sources.list.d/nodesource.list", "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x jammy main\ndeb-src [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x jammy main\n"},
 	}
-	for _, s := range sources {
-		t.Run(filepath.Base(s.file), func(t *testing.T) {
+	for i, s := range sources {
+		t.Run(fmt.Sprint(i, filepath.Base(s.file)), func(t *testing.T) {
 			h := defaultHost(t, s.file, s.content)
 			ctx := context.Background()
 			if err := h.env.DefaultSwitch(ctx, "20", "22"); err != nil {
 				t.Fatalf("switch: %v\n%s", err, h.out.String())
 			}
-			if got := h.read(s.file); got != strings.ReplaceAll(s.content, "node_20.x", "node_22.x") {
+			if got := h.read(s.file); got != nodesourceSourceFor(s.file, "22") {
 				t.Fatalf("source = %q", got)
+			}
+			if got := h.read("etc/apt/keyrings/nodesource.gpg"); got != string(nodesourceKey) {
+				t.Fatalf("keyring isn't NodeSource's key (%d bytes)", len(got))
 			}
 			for _, want := range []string{"/usr/bin/apt-get -q update", "/usr/bin/supervisorctl restart app:*"} {
 				if !h.called(want) {
@@ -778,8 +794,54 @@ func TestDefaultSwitchRollsBack(t *testing.T) {
 	if got := h.read(file); got != content {
 		t.Fatalf("source = %q", got)
 	}
+	if _, err := os.Stat(filepath.Join(h.root, "etc/apt/keyrings/nodesource.gpg")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the keyring the switch wrote is still there: %v", err)
+	}
 	if !h.called("/usr/bin/apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold install nodejs=20.18.1-1nodesource1") {
 		t.Fatalf("no reinstall in %v", h.calls)
+	}
+}
+
+// Switching to a lower major (a rollback) installs that major's newest
+// release: a plain install would keep the higher one.
+func TestDefaultSwitchDown(t *testing.T) {
+	file := "etc/apt/sources.list.d/nodesource.list"
+	h := defaultHost(t, file, nodesourceSourceFor(file, "22"))
+	h.versions["/usr/bin/node"] = "22.12.0"
+	h.versions["dpkg:nodejs"] = "22.12.0-1nodesource1"
+	if err := h.env.DefaultSwitch(context.Background(), "22", "20"); err != nil {
+		t.Fatalf("switch: %v\n%s", err, h.out.String())
+	}
+	if !h.called("/usr/bin/apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold install nodejs=20.18.1-1nodesource1") {
+		t.Fatalf("didn't install the newest 20 in %v", h.calls)
+	}
+}
+
+// A source that offers nothing for the major fails and puts everything back.
+func TestDefaultSwitchNoCandidate(t *testing.T) {
+	file := "etc/apt/sources.list.d/nodesource.list"
+	content := "deb https://deb.nodesource.com/node_20.x nodistro main\n"
+	h := defaultHost(t, file, content)
+	err := h.env.DefaultSwitch(context.Background(), "20", "24")
+	if err == nil || !strings.Contains(err.Error(), "offers no nodejs 24.x") || !strings.Contains(err.Error(), "were put back") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := h.read(file); got != content {
+		t.Fatalf("source = %q", got)
+	}
+}
+
+// A keyring that was there before the switch is put back as it was.
+func TestDefaultSwitchRollsBackKeyring(t *testing.T) {
+	file := "etc/apt/sources.list.d/nodesource.list"
+	h := defaultHost(t, file, "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x jammy main\n")
+	h.write("etc/apt/keyrings/nodesource.gpg", "old key", 0o644)
+	h.status["app"] = []string{"app   RUNNING   pid 10\n", "app   BACKOFF   Exited too quickly\n"}
+	if err := h.env.DefaultSwitch(context.Background(), "20", "22"); err == nil {
+		t.Fatal("the switch succeeded")
+	}
+	if got := h.read("etc/apt/keyrings/nodesource.gpg"); got != "old key" {
+		t.Fatalf("keyring = %q", got)
 	}
 }
 

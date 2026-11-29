@@ -131,12 +131,17 @@ func (e *Env) run(ctx context.Context, env []string, argv ...string) (stdout, st
 
 // check runs argv and fails unless it exits 0.
 func (e *Env) check(ctx context.Context, what string, env []string, argv ...string) error {
-	_, stderr, code, err := e.run(ctx, env, argv...)
+	stdout, stderr, code, err := e.run(ctx, env, argv...)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("%s failed with status %d:\n%s", what, code, tail(stderr))
+		// supervisorctl says why on stdout ("app: ERROR (spawn error)").
+		why := strings.TrimSpace(stderr)
+		if why == "" {
+			why = strings.TrimSpace(stdout)
+		}
+		return fmt.Errorf("%s failed with status %d:\n%s", what, code, tail(why))
 	}
 	return nil
 }
