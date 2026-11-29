@@ -2,8 +2,10 @@ package nodeops
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -18,6 +20,34 @@ var (
 	nodesourceRe = regexp.MustCompile(`deb\.nodesource\.com/node_([0-9]+)\.x`)
 	debVersionRe = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~:_-]*$`)
 )
+
+// nodesourceKeyring is where the switch writes NodeSource's repository
+// key, where NodeSource's own setup scripts put it.
+const nodesourceKeyring = "/etc/apt/keyrings/nodesource.gpg"
+
+// nodesourceKey is NodeSource's current repository signing key (NSolid
+// <nsolid-gpg@nodesource.com>, 6F71 F525 2828 41EE DAF8 51B4 2F59 B5F9
+// 9B1B E0B4), dearmored from
+// https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key. It signs every
+// node_NN.x/dists/nodistro suite. NodeSource's older layout, one suite per
+// distribution release (node_16.x jammy), was signed by a different key
+// and stops at Node.js 16, so a switch always moves the source to the
+// current layout. When NodeSource rotates the key, trusting the new one
+// takes an agent release: until then apt refuses the source and the
+// switch fails closed and puts everything back.
+//
+//go:embed nodesource-repo.gpg
+var nodesourceKey []byte
+
+// nodesourceSourceFor is NodeSource's current apt source for a major, in
+// the form of the file it replaces: one-line (.list) or deb822 (.sources).
+func nodesourceSourceFor(file, major string) string {
+	uri := "https://deb.nodesource.com/node_" + major + ".x"
+	if strings.HasSuffix(file, ".sources") {
+		return "Types: deb\nURIs: " + uri + "\nSuites: nodistro\nComponents: main\nSigned-By: " + nodesourceKeyring + "\n"
+	}
+	return "deb [signed-by=" + nodesourceKeyring + "] " + uri + " nodistro main\n"
+}
 
 // defaultManifest is the default switch's backup manifest.
 type defaultManifest struct {
@@ -81,7 +111,7 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 	if err := e.checkHost(); err != nil {
 		return err
 	}
-	src, content, majors, err := e.nodesourceSource()
+	src, _, majors, err := e.nodesourceSource()
 	if err != nil {
 		return err
 	}
@@ -119,7 +149,11 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 	if err != nil {
 		return fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
-	m := defaultManifest{From: from, To: to, Nodejs: pkgVersion, Entries: []filebackup.Entry{en}}
+	key, err := filebackup.Save(e.Root, dir, "keyring", nodesourceKeyring, "apt")
+	if err != nil {
+		return fmt.Errorf("backup failed, nothing was changed: %w", err)
+	}
+	m := defaultManifest{From: from, To: to, Nodejs: pkgVersion, Entries: []filebackup.Entry{en, key}}
 	if err := filebackup.WriteManifest(dir, m); err != nil {
 		return fmt.Errorf("backup failed, nothing was changed: %w", err)
 	}
@@ -132,15 +166,24 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 		return fmt.Errorf("%w; the source and nodejs %s were put back (backup in %s)", cause, pkgVersion, e.host(dir))
 	}
 
-	rewritten := strings.ReplaceAll(content, "deb.nodesource.com/node_"+from+".x", "deb.nodesource.com/node_"+to+".x")
-	if err := writeSame(e.path(src), []byte(rewritten)); err != nil {
+	if err := os.MkdirAll(e.path(filepath.Dir(nodesourceKeyring)), 0o755); err != nil {
 		return fail(err)
 	}
-	e.say("%s now names node_%s.x", src, to)
+	if err := filebackup.WriteLike(e.path(nodesourceKeyring), 0o644, -1, -1, nodesourceKey); err != nil {
+		return fail(err)
+	}
+	if err := writeSame(e.path(src), []byte(nodesourceSourceFor(src, to))); err != nil {
+		return fail(err)
+	}
+	e.say("%s now names node_%s.x nodistro, signed by NodeSource's key in %s", src, to, nodesourceKeyring)
 	if err := e.stream(ctx, "apt-get update", "/usr/bin/apt-get", "-q", "update"); err != nil {
 		return fail(err)
 	}
-	if err := e.aptInstall(ctx, "nodejs"); err != nil {
+	candidate, err := e.nodesourceCandidate(ctx, to)
+	if err != nil {
+		return fail(err)
+	}
+	if err := e.aptInstall(ctx, "nodejs="+candidate); err != nil {
 		return fail(err)
 	}
 	now, err := e.nodeVersion(ctx, e.path(DefaultNode))
@@ -161,6 +204,33 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 	return nil
 }
 
+// nodesourceCandidate is the newest nodejs NodeSource's node_MAJOR.x
+// source offers, from the refreshed lists. The switch installs exactly
+// that version: a plain "install nodejs" never moves to a lower major, so
+// switching back (a rollback) would leave the newer one in place.
+func (e *Env) nodesourceCandidate(ctx context.Context, major string) (string, error) {
+	out, stderr, code, err := e.run(ctx, nil, "/usr/bin/apt-cache", "madison", "nodejs")
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("apt-cache madison nodejs exited with status %d: %s", code, tail(stderr))
+	}
+	repo := "deb.nodesource.com/node_" + major + ".x "
+	// madison lists the newest version first.
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "|")
+		if len(f) != 3 {
+			continue
+		}
+		v := strings.TrimSpace(f[1])
+		if strings.Contains(f[2], repo) && strings.HasPrefix(v, major+".") && debVersionRe.MatchString(v) {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("NodeSource's node_%s.x source offers no nodejs %s.x", major, major)
+}
+
 func (e *Env) aptInstall(ctx context.Context, spec string) error {
 	return e.stream(ctx, "apt-get install "+spec, "/usr/bin/apt-get", "-q", "-y", "--allow-downgrades",
 		"-o", "Dpkg::Options::=--force-confold", "install", spec)
@@ -177,7 +247,11 @@ func (e *Env) putDefaultBack(ctx context.Context, dir string, m defaultManifest,
 	}
 	if err := e.aptInstall(ctx, "nodejs="+m.Nodejs); err != nil {
 		e.say("nodejs %s isn't available any more; installing the newest Node.js %s instead", m.Nodejs, m.From)
-		if err := e.aptInstall(ctx, "nodejs"); err != nil {
+		candidate, err := e.nodesourceCandidate(ctx, m.From)
+		if err != nil {
+			return err
+		}
+		if err := e.aptInstall(ctx, "nodejs="+candidate); err != nil {
 			return err
 		}
 	}
