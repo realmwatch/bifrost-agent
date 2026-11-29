@@ -761,7 +761,8 @@ func TestDefaultSwitch(t *testing.T) {
 			if got := h.read("etc/apt/keyrings/nodesource.gpg"); got != string(nodesourceKey) {
 				t.Fatalf("keyring isn't NodeSource's key (%d bytes)", len(got))
 			}
-			for _, want := range []string{"/usr/bin/apt-get -q update", "/usr/bin/supervisorctl restart app:*"} {
+			update := "/usr/bin/apt-get -q -o Dir::Etc::sourcelist=/" + s.file + " -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update"
+			for _, want := range []string{update, "/usr/bin/supervisorctl restart app:*"} {
 				if !h.called(want) {
 					t.Errorf("no %q in %v", want, h.calls)
 				}
@@ -828,6 +829,25 @@ func TestDefaultSwitchNoCandidate(t *testing.T) {
 	}
 	if got := h.read(file); got != content {
 		t.Fatalf("source = %q", got)
+	}
+}
+
+// Putting it back reinstalls the recorded nodejs even when refreshing
+// NodeSource's source fails then too.
+func TestDefaultSwitchPutsBackWithoutRefresh(t *testing.T) {
+	file := "etc/apt/sources.list.d/nodesource.list"
+	content := "deb https://deb.nodesource.com/node_20.x jammy main\n"
+	h := defaultHost(t, file, content)
+	h.fail = []string{"/usr/bin/apt-get -q -o Dir::Etc::sourcelist="}
+	err := h.env.DefaultSwitch(context.Background(), "20", "22")
+	if err == nil || !strings.Contains(err.Error(), "were put back") {
+		t.Fatalf("err = %v\n%s", err, h.out.String())
+	}
+	if got := h.read(file); got != content {
+		t.Fatalf("source = %q", got)
+	}
+	if !h.called("/usr/bin/apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confold install nodejs=20.18.1-1nodesource1") {
+		t.Fatalf("no reinstall in %v", h.calls)
 	}
 }
 

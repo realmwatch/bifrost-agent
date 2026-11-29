@@ -176,7 +176,7 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 		return fail(err)
 	}
 	e.say("%s now names node_%s.x nodistro, signed by NodeSource's key in %s", src, to, nodesourceKeyring)
-	if err := e.stream(ctx, "apt-get update", "/usr/bin/apt-get", "-q", "update"); err != nil {
+	if err := e.refreshNodesource(ctx, src); err != nil {
 		return fail(err)
 	}
 	candidate, err := e.nodesourceCandidate(ctx, to)
@@ -202,6 +202,14 @@ func (e *Env) DefaultSwitch(ctx context.Context, from, to string) error {
 	}
 	e.say("The host's Node.js is now %s (v%s)", to, now)
 	return nil
+}
+
+// refreshNodesource refreshes apt's lists for NodeSource's source alone,
+// keeping every other list as it is, so another repository that fails
+// (a mirror mid-sync, a dead PPA) can't fail the switch or putting it back.
+func (e *Env) refreshNodesource(ctx context.Context, src string) error {
+	return e.stream(ctx, "apt-get update for "+src, "/usr/bin/apt-get", "-q",
+		"-o", "Dir::Etc::sourcelist="+e.path(src), "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0", "update")
 }
 
 // nodesourceCandidate is the newest nodejs NodeSource's node_MAJOR.x
@@ -242,8 +250,11 @@ func (e *Env) putDefaultBack(ctx context.Context, dir string, m defaultManifest,
 	if err := filebackup.Restore(e.Root, m.Entries, dir, nil); err != nil {
 		return err
 	}
-	if err := e.stream(ctx, "apt-get update", "/usr/bin/apt-get", "-q", "update"); err != nil {
-		return err
+	// The recorded version may still be installed (the switch failed before
+	// installing) or in apt's cache, so a failed refresh doesn't stop the
+	// reinstall.
+	if err := e.refreshNodesource(ctx, m.Entries[0].Path); err != nil {
+		e.say("refreshing NodeSource's source failed (%v); reinstalling nodejs %s from what apt has", err, m.Nodejs)
 	}
 	if err := e.aptInstall(ctx, "nodejs="+m.Nodejs); err != nil {
 		e.say("nodejs %s isn't available any more; installing the newest Node.js %s instead", m.Nodejs, m.From)
