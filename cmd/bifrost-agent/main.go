@@ -32,6 +32,7 @@ import (
 	"github.com/realmwatch/bifrost-agent/internal/phpops"
 	"github.com/realmwatch/bifrost-agent/internal/releaseops"
 	"github.com/realmwatch/bifrost-agent/internal/runner"
+	"github.com/realmwatch/bifrost-agent/internal/sshops"
 	"github.com/realmwatch/bifrost-agent/internal/state"
 	"github.com/realmwatch/bifrost-agent/internal/verify"
 	"github.com/realmwatch/bifrost-agent/internal/version"
@@ -97,6 +98,17 @@ Commands:
                        Move nginx from the ondrej/nginx PPA to nginx.org's
                        packages, print what that would change, or put the
                        apt sources back (root, Ubuntu 22.04+).
+  nginx tls-plan | tls-intermediate | tls-restore
+                       Move nginx to Mozilla's intermediate TLS profile (no
+                       TLS 1.0, 1.1 or weak ciphers) and back, or print what
+                       that would change (root).
+  ssh crypto-plan | crypto-defaults | crypto-restore
+                       Comment out the sshd_config lines enabling algorithms
+                       outside OpenSSH's defaults and back, or print what that
+                       would change (root).
+  ssh hostkey-remove dsa | hostkey-restore dsa
+                       Move an unused DSA host key to a backup, or back
+                       (root).
   release leftovers | retarget FILE | disable FILE | restore FILE | remove-obsolete PACKAGE...
                        Clean up after an in-place release upgrade (root, apt).
   kernel check RELEASE...
@@ -146,6 +158,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdRelease(rest, stdout)
 	case "nginx":
 		err = cmdNginx(rest, stdout)
+	case "ssh":
+		err = cmdSSH(rest, stdout)
 	case "help", "-h", "--help":
 		fmt.Fprintf(stdout, usage, strings.Join(state.ToolNames(), ", "))
 		return ExitOK
@@ -173,11 +187,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // cmdNginx runs the nginx operations through sudo: nginx.http2_off,
-// nginx.http2_restore, nginx.check, nginx.source.nginx_org and
-// nginx.source.restore, and the nginx_http2 and nginx_source reports.
+// nginx.http2_restore, nginx.check, nginx.source.nginx_org,
+// nginx.source.restore, nginx.tls_intermediate and nginx.tls_restore, and
+// the nginx_http2, nginx_source and TLS plan reports.
 func cmdNginx(args []string, stdout io.Writer) error {
-	if len(args) != 1 || !map[string]bool{"http2-plan": true, "http2-off": true, "http2-restore": true, "check": true, "source-plan": true, "to-nginx-org": true, "source-restore": true}[args[0]] {
-		return usageError{"usage: bifrost-agent nginx http2-plan | http2-off | http2-restore | check | source-plan | to-nginx-org | source-restore"}
+	if len(args) != 1 || !map[string]bool{"http2-plan": true, "http2-off": true, "http2-restore": true, "check": true, "source-plan": true, "to-nginx-org": true, "source-restore": true, "tls-plan": true, "tls-intermediate": true, "tls-restore": true}[args[0]] {
+		return usageError{"usage: bifrost-agent nginx http2-plan | http2-off | http2-restore | check | source-plan | to-nginx-org | source-restore | tls-plan | tls-intermediate | tls-restore"}
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("nginx " + args[0] + " must run as root")
@@ -205,8 +220,50 @@ func cmdNginx(args []string, stdout io.Writer) error {
 		return e.MoveToNginxOrg(ctx)
 	case "source-restore":
 		return e.RestoreSource(ctx)
+	case "tls-plan":
+		p, err := e.TLSPlanFor(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(p)
+	case "tls-intermediate":
+		return e.TLSIntermediate(ctx)
+	case "tls-restore":
+		return e.TLSRestore(ctx)
 	}
 	return e.Check(ctx)
+}
+
+// cmdSSH runs the OpenSSH server operations through sudo:
+// ssh.crypto_defaults, ssh.crypto_restore, ssh.hostkey_remove and
+// ssh.hostkey_restore, and the crypto plan report.
+func cmdSSH(args []string, stdout io.Writer) error {
+	n := len(args)
+	valid := n >= 1 && ((args[0] == "crypto-plan" || args[0] == "crypto-defaults" || args[0] == "crypto-restore") && n == 1 ||
+		(args[0] == "hostkey-remove" || args[0] == "hostkey-restore") && n == 2)
+	if !valid {
+		return usageError{"usage: bifrost-agent ssh crypto-plan | crypto-defaults | crypto-restore | hostkey-remove TYPE | hostkey-restore TYPE"}
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("ssh " + args[0] + " must run as root")
+	}
+	e := &sshops.Env{Runner: runner.Exec{}, Now: time.Now, Out: stdout}
+	ctx := context.Background()
+	switch args[0] {
+	case "crypto-plan":
+		p, err := e.CryptoPlanFor(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(p)
+	case "crypto-defaults":
+		return e.CryptoDefaults(ctx)
+	case "crypto-restore":
+		return e.CryptoRestore(ctx)
+	case "hostkey-remove":
+		return e.HostKeyRemove(ctx, args[1])
+	}
+	return e.HostKeyRestore(ctx, args[1])
 }
 
 // cmdPHP runs the PHP operations through sudo: php.remove, php.restore,

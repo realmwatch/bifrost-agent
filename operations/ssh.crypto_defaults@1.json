@@ -1,0 +1,50 @@
+{
+  "name": "ssh.crypto_defaults",
+  "version": 1,
+  "description": "Return sshd to OpenSSH's default algorithms: in /etc/ssh/sshd_config and every file it includes (Match blocks too), comment out (prefix '# bifrost: ') each KexAlgorithms, Ciphers, MACs, HostKeyAlgorithms, PubkeyAcceptedAlgorithms (or PubkeyAcceptedKeyTypes) and CASignatureAlgorithms line that enables an algorithm outside OpenSSH's defaults for that keyword, which it reads from sshd -T with an empty configuration. A '+' or '^' list adds to the defaults, so it counts only for what it adds; a '-' list only removes; a stricter explicit list is left alone. Files outside /etc/ssh, such as a system crypto policy, are left alone. sshd -t must pass first. Each changed file is backed up under /var/backups/ssh-crypto first, keeping mode and owner, with the exact lines changed; then sshd -t and a reload of ssh.service or sshd.service (never a restart, so existing sessions stay up). Then, for every ListenAddress, ssh-keyscan must find each host key type sshd offers, and ssh without credentials must get to 'Permission denied', which proves key exchange, cipher, MAC and host key negotiation work. If any step fails, every file is put back, sshd -t runs and sshd is reloaded. Remote clients still signing with ssh-rsa (SHA-1), such as old deploy tooling, old paramiko or libssh2, or old CI, may be refused. The agent's own connection to the hub isn't SSH, so a rollback still works if SSH breaks. Does nothing when there is nothing to change. The dry run prints the lines it would change.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": "ssh.crypto_restore",
+  "irreversible": false,
+  "health_check": "sshd -t, the reload and the SSH probes pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-defaults"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-defaults"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh crypto-defaults",
+      "dnf": "/usr/local/bin/bifrost-agent ssh crypto-defaults"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

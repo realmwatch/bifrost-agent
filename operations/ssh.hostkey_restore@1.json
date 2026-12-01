@@ -1,0 +1,52 @@
+{
+  "name": "ssh.hostkey_restore",
+  "version": 1,
+  "description": "Rollback of ssh.hostkey_remove: put the files the newest unrestored ssh.hostkey_remove of this type moved back into /etc/ssh with their mode and owner, then sshd -t. It refuses, changing nothing, if any of those files is there again. No reload. Does nothing when there is no backup (a refused remove moved nothing).",
+  "min_tier": "low",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "description": "The host key type. Only dsa: OpenSSH no longer offers DSA keys by default, and OpenSSH 10 drops them.",
+        "enum": [
+          "dsa"
+        ],
+        "maxLength": 8
+      }
+    }
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "The files are back and sshd -t passes.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "hostkey-restore",
+        "{type}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "hostkey-restore",
+        "{type}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh hostkey-restore *",
+      "dnf": "/usr/local/bin/bifrost-agent ssh hostkey-restore *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

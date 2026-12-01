@@ -33,6 +33,10 @@ bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx http2-off
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx http2-restore
 # nginx.source.restore@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx source-restore
+# nginx.tls_intermediate@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-intermediate
+# nginx.tls_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-restore
 # nginx.source.nginx_org@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx to-nginx-org
 # nodejs.default_switch@1
@@ -71,6 +75,14 @@ bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent release retarget *
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent site disable *
 # site.enable@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent site enable *
+# ssh.crypto_defaults@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh crypto-defaults
+# ssh.crypto_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh crypto-restore
+# ssh.hostkey_remove@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh hostkey-remove *
+# ssh.hostkey_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh hostkey-restore *
 # agent.upgrade@1
 bifrost ALL=(root) NOPASSWD: /usr/local/lib/bifrost-agent/install.sh --self-upgrade *
 # collector.upgrade@1

@@ -38,6 +38,16 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("%v = %d %q", args, code, errOut)
 		}
 	}
+	for _, args := range [][]string{{"ssh"}, {"ssh", "hostkey-remove"}, {"ssh", "hostkey-restore", "dsa", "x"}, {"ssh", "crypto-defaults", "x"}, {"ssh", "bogus"}} {
+		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent ssh") {
+			t.Fatalf("%v = %d %q", args, code, errOut)
+		}
+	}
+	for _, args := range [][]string{{"nginx"}, {"nginx", "tls-intermediate", "x"}, {"nginx", "tls-bogus"}} {
+		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent nginx") {
+			t.Fatalf("%v = %d %q", args, code, errOut)
+		}
+	}
 	code, out, _ := runCLI("operations", "export")
 	var doc map[string]any
 	if code != 0 || json.Unmarshal([]byte(out), &doc) != nil || doc["catalog_version"] != version.Version {
