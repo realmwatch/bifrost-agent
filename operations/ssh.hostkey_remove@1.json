@@ -1,0 +1,52 @@
+{
+  "name": "ssh.hostkey_remove",
+  "version": 1,
+  "description": "Move an unused SSH host key out of /etc/ssh: /etc/ssh/ssh_host_dsa_key and its .pub go to /var/backups/ssh-hostkeys/<stamp>/ (0700, files keep their mode and owner) with a manifest. It refuses, moving nothing, while sshd -T lists the key or a HostKey line in sshd_config or a file it includes names it. Afterwards sshd -t must pass and the files must be gone, or they are put back. No reload: sshd doesn't load a key it doesn't use. Does nothing when the key isn't there.",
+  "min_tier": "low",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "description": "The host key type. Only dsa: OpenSSH no longer offers DSA keys by default, and OpenSSH 10 drops them.",
+        "enum": [
+          "dsa"
+        ],
+        "maxLength": 8
+      }
+    }
+  },
+  "rollback": "ssh.hostkey_restore",
+  "irreversible": false,
+  "health_check": "sshd -t passes and the key files are gone; otherwise they are put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "hostkey-remove",
+        "{type}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "hostkey-remove",
+        "{type}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh hostkey-remove *",
+      "dnf": "/usr/local/bin/bifrost-agent ssh hostkey-remove *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

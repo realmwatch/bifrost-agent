@@ -1,0 +1,50 @@
+{
+  "name": "ssh.crypto_restore",
+  "version": 1,
+  "description": "Rollback of ssh.crypto_defaults: put back exactly the lines each earlier ssh.crypto_defaults commented out (newest first), then sshd -t and a reload. It refuses, changing nothing, if any of those lines has changed since. If sshd -t or the reload fails, every file is put back as it was. Does nothing when there's no change to put back. The dry run lists what it would put back.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "sshd -t and the reload pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-restore"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-restore"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "crypto-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh crypto-restore",
+      "dnf": "/usr/local/bin/bifrost-agent ssh crypto-restore"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

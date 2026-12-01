@@ -265,7 +265,7 @@ func (e *Env) MoveToNginxOrg(ctx context.Context) error {
 		if err := e.restoreEntries(m.Entries, dir, nil); err != nil {
 			return fmt.Errorf("%w; putting the files back failed too (backup in %s): %v", cause, dir, err)
 		}
-		_ = os.WriteFile(filepath.Join(dir, restoredMark), []byte(e.Now().UTC().Format(time.RFC3339)+" put back after a failure\n"), 0o600)
+		_ = filebackup.MarkRestored(dir, e.Now(), "put back after a failure")
 		return fmt.Errorf("%w; every file was put back and the PPA's nginx is still installed (backup in %s)", cause, dir)
 	}
 
@@ -294,7 +294,7 @@ func (e *Env) MoveToNginxOrg(ctx context.Context) error {
 		if err := os.MkdirAll(filepath.Dir(e.path(path)), 0o755); err != nil {
 			return putBack(err)
 		}
-		if err := writeLike(fileEdit{Path: path, Real: e.path(path), Mode: 0o644, UID: -1}, content); err != nil {
+		if err := filebackup.WriteLike(e.path(path), 0o644, -1, -1, content); err != nil {
 			return putBack(err)
 		}
 		e.say("Wrote %s", path)
@@ -377,7 +377,7 @@ func (e *Env) RestoreSource(ctx context.Context) error {
 	} else {
 		e.say("nginx %s from nginx.org stays installed: the ondrej/nginx PPA's package can't be reinstalled, because Launchpad removed the PPA, so the nginx configuration stays as this build needs it. The PPA's source is back, but apt can't fetch from it any more.", version)
 	}
-	return os.WriteFile(filepath.Join(b.Dir, restoredMark), []byte(e.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+	return filebackup.MarkRestored(b.Dir, e.Now(), "")
 }
 
 // simulated reads apt-get -s: the nginx version it would install and the
@@ -421,11 +421,11 @@ func (e *Env) dropLines(c configChange) error {
 	if err != nil {
 		return err
 	}
-	fe, err := statEdit(&file{path: c.path, real: real, content: b})
+	fe, err := filebackup.StatEdit(c.path, real, b)
 	if err != nil {
 		return err
 	}
-	return writeLike(fe, []byte(strings.Join(kept, "\n")))
+	return filebackup.WriteLike(fe.Real, fe.Mode, fe.UID, fe.GID, []byte(strings.Join(kept, "\n")))
 }
 
 // danglingModules removes modules-enabled links whose target the upgrade
