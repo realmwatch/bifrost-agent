@@ -631,7 +631,7 @@ func cmdRun(args []string, stderr io.Writer) error {
 	}
 	v := &verify.Verifier{
 		Catalog: cat, MachineID: machineID, PackageManager: env.PackageManager, Nonces: store,
-		DenyRules: verify.CompiledDenyRules,
+		DenyRules: verify.CompiledDenyRules, InstalledVersions: installedVersions(env),
 	}
 	x := &executor.Executor{
 		Verifier: v, Runner: runner.Exec{}, State: env, PackageManager: env.PackageManager,
@@ -819,9 +819,11 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bifrost-agent: warning: nonce store unreadable, checking without it:", err)
 		store, _ = nonce.Open("")
 	}
+	env.PackageManager = resolvePM(cfg, env)
 	v := &verify.Verifier{
 		Catalog: catalog.MustEmbedded(), Keys: keys, MachineID: mid,
-		PackageManager: resolvePM(cfg, env), Nonces: store, DenyRules: verify.CompiledDenyRules,
+		PackageManager: env.PackageManager, Nonces: store, DenyRules: verify.CompiledDenyRules,
+		InstalledVersions: installedVersions(env),
 	}
 	res, err := v.Verify(raw, approvals)
 	if err != nil {
@@ -841,4 +843,13 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 		"owners": res.Owners, "policy_only": res.PolicyOnly, "ignored_approvals": res.Ignored,
 	})
 	return ExitOK
+}
+
+// installedVersions reads installed package versions for the verifier.
+func installedVersions(env *state.Env) func(names []string) (map[string]string, error) {
+	return func(names []string) (map[string]string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return env.InstalledVersions(ctx, names)
+	}
 }

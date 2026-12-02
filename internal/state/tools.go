@@ -115,6 +115,31 @@ func (e *Env) Packages(ctx context.Context) ([]Package, error) {
 	return ParseRpmQuery(out), nil
 }
 
+// InstalledVersions returns the installed version of each of names that is
+// installed, read as Packages reads them. A package installed for several
+// architectures at different versions is an error.
+func (e *Env) InstalledVersions(ctx context.Context, names []string) (map[string]string, error) {
+	pkgs, err := e.Packages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	out := map[string]string{}
+	for _, p := range pkgs {
+		if !want[p.Name] {
+			continue
+		}
+		if cur, ok := out[p.Name]; ok && cur != p.Version {
+			return nil, fmt.Errorf("%s is installed at both %s and %s", p.Name, cur, p.Version)
+		}
+		out[p.Name] = p.Version
+	}
+	return out, nil
+}
+
 func toolPackages(ctx context.Context, e *Env, args map[string]any) (any, error) {
 	pkgs, err := e.Packages(ctx)
 	if err != nil {
