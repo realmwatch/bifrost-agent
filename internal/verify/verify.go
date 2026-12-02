@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/realmwatch/bifrost-agent/internal/catalog"
+	"github.com/realmwatch/bifrost-agent/internal/debversion"
 	"github.com/realmwatch/bifrost-agent/internal/nonce"
 )
 
@@ -38,13 +39,27 @@ var CompiledDenyRules = []DenyRule{{
 }}
 
 // CompiledAutoApproval lists the operations a policy approval alone may
-// approve. Certificate renewal and security updates join when they exist.
+// approve. Certificate renewal joins when it exists.
 // collector.upgrade@1 installs only a newer Heimdall collector release whose
 // signature the server checks, so a policy key can't do more with it than
 // keep the collector current. agent.upgrade@1 is the same for the agent: the
 // server checks the release's signature itself, refuses a downgrade and puts
 // the old agent back if the new one doesn't reach the hub.
-var CompiledAutoApproval = []string{"service.restart@1", "collector.upgrade@1", "agent.upgrade@1"}
+//
+// From v0.23.0, packages.upgrade@1 and kernel.remove@1. Under a policy
+// approval alone, every packages.upgrade@1 package must be installed now and
+// its target strictly newer than the installed version (apt only: the agent
+// has no rpm version comparison), so a policy key can't install a new
+// package or downgrade one. kernel.remove@1 removes only kernels older than
+// the running one and not the newest, which it checks when it runs.
+// package.install@1 is not in this list: a policy approval alone allows it
+// only as a rollback step putting back a package a packages.upgrade@1
+// operation of the same envelope upgrades, at the version installed now (see
+// policyOnly).
+var CompiledAutoApproval = []string{
+	"service.restart@1", "collector.upgrade@1", "agent.upgrade@1",
+	"packages.upgrade@1", "kernel.remove@1",
+}
 
 // Check numbers, as in PROTOCOL.md.
 const (
@@ -92,6 +107,10 @@ type Verifier struct {
 	// BatchApprove is what a passkey_batch approval may approve; nil means
 	// CompiledBatchApproval.
 	BatchApprove *BatchList
+	// InstalledVersions returns the installed version of each of names that
+	// is installed; a name missing from the map is not installed. A policy
+	// approval alone of a package upgrade needs it; nil refuses one.
+	InstalledVersions func(names []string) (map[string]string, error)
 }
 
 // Result describes an envelope that passed every check.
@@ -261,12 +280,9 @@ func (v *Verifier) Verify(raw []byte, approvals []Approval) (*Result, error) {
 		if auto == nil {
 			auto = CompiledAutoApproval
 		}
-		for _, c := range steps {
-			if !contains(auto, c.def.Key()) {
-				r := reject(CheckApproval, "a policy approval alone cannot approve %s", c.def.Key())
-				r.Detail = detail
-				return nil, r
-			}
+		if r := v.policyOnly(env, auto); r != nil {
+			r.Detail = detail
+			return nil, r
 		}
 		res.PolicyOnly = true
 	default:
@@ -275,6 +291,104 @@ func (v *Verifier) Verify(raw []byte, approvals []Approval) (*Result, error) {
 		return nil, r
 	}
 	return res, nil
+}
+
+const (
+	keyPackagesUpgrade = "packages.upgrade@1"
+	keyPackageInstall  = "package.install@1"
+)
+
+// policyOnly checks an envelope that only a policy approval approves: every
+// step is in auto, except that package.install@1 may be a rollback step
+// putting back, at the version installed now, a package a
+// packages.upgrade@1 operation upgrades. Each packages.upgrade@1 package
+// must be installed now, and its target strictly newer.
+func (v *Verifier) policyOnly(env *Envelope, auto []string) *Rejection {
+	upgrades := map[string]string{} // name -> target version
+	var names []string
+	for _, s := range env.Operations {
+		key := s.Key()
+		if key == keyPackageInstall {
+			return reject(CheckApproval, "a policy approval alone cannot approve %s as an operation, only as the rollback of a %s package", key, keyPackagesUpgrade)
+		}
+		if !contains(auto, key) {
+			return reject(CheckApproval, "a policy approval alone cannot approve %s", key)
+		}
+		if key != keyPackagesUpgrade {
+			continue
+		}
+		for _, p := range packageList(s.Params["packages"]) {
+			if _, seen := upgrades[p.name]; !seen {
+				names = append(names, p.name)
+			}
+			upgrades[p.name] = p.version
+		}
+	}
+	var installs []Step
+	for _, s := range env.Rollback {
+		key := s.Key()
+		if key == keyPackageInstall {
+			installs = append(installs, s)
+			continue
+		}
+		if !contains(auto, key) {
+			return reject(CheckApproval, "a policy approval alone cannot approve %s", key)
+		}
+	}
+	for _, s := range installs {
+		name, _ := s.Params["name"].(string)
+		if _, ok := upgrades[name]; !ok {
+			return reject(CheckApproval, "a policy approval alone allows the rollback step %s of %s only for a package a %s operation upgrades", keyPackageInstall, name, keyPackagesUpgrade)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if v.PackageManager != catalog.PackageManagerApt {
+		return reject(CheckApproval, "a policy approval alone cannot approve %s with package manager %q: the agent can only compare apt versions, so it can't check each upgrade is newer", keyPackagesUpgrade, v.PackageManager)
+	}
+	if v.InstalledVersions == nil {
+		return reject(CheckApproval, "a policy approval alone cannot approve %s: the agent can't read installed package versions", keyPackagesUpgrade)
+	}
+	installed, err := v.InstalledVersions(names)
+	if err != nil {
+		r := reject(CheckApproval, "a policy approval alone cannot approve %s: reading installed package versions failed", keyPackagesUpgrade)
+		r.Detail = err.Error()
+		return r
+	}
+	for _, name := range names {
+		cur, ok := installed[name]
+		if !ok {
+			return reject(CheckApproval, "a policy approval alone cannot approve %s of %s: it is not installed", keyPackagesUpgrade, name)
+		}
+		if target := upgrades[name]; debversion.CompareVersions(target, cur) <= 0 {
+			return reject(CheckApproval, "a policy approval alone cannot approve %s of %s to %s: it is not newer than the installed %s", keyPackagesUpgrade, name, target, cur)
+		}
+	}
+	for _, s := range installs {
+		name, _ := s.Params["name"].(string)
+		want, _ := s.Params["version"].(string)
+		if cur := installed[name]; debversion.CompareVersions(want, cur) != 0 {
+			return reject(CheckApproval, "a policy approval alone allows the rollback step %s of %s only at the installed version %s, not %s", keyPackageInstall, name, cur, want)
+		}
+	}
+	return nil
+}
+
+type namedVersion struct{ name, version string }
+
+// packageList reads packages.upgrade@1's packages param, which check 5 has
+// validated.
+func packageList(v any) []namedVersion {
+	items, _ := v.([]any)
+	out := make([]namedVersion, 0, len(items))
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		name, _ := m["name"].(string)
+		version, _ := m["version"].(string)
+		out = append(out, namedVersion{name, version})
+	}
+	return out
 }
 
 // Consume records the envelope's nonce, so it cannot run again. Call it

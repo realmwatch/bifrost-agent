@@ -475,3 +475,22 @@ func TestParseFailedUnits(t *testing.T) {
 		t.Fatalf("units = %v", got)
 	}
 }
+
+func TestInstalledVersions(t *testing.T) {
+	fake := &runner.Fake{Responses: map[string]runner.Response{
+		"dpkg-query -W -f ${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n": {Stdout: dpkgFixture +
+			"libc6\t2.39-0ubuntu8.3\tamd64\tii \nlibc6\t2.39-0ubuntu8.2\ti386\tii \n"},
+	}}
+	e := testEnv(t, "apt", fake)
+	got, err := e.InstalledVersions(context.Background(), []string{"openssl", "oldpkg", "absent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// oldpkg has only its config files left, so it is not installed.
+	if want := map[string]string{"openssl": "3.0.13-0ubuntu3.1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if _, err := e.InstalledVersions(context.Background(), []string{"libc6"}); err == nil || !strings.Contains(err.Error(), "installed at both") {
+		t.Fatalf("err = %v, want two versions refused", err)
+	}
+}

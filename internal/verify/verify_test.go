@@ -195,6 +195,30 @@ func collectorEnvelope() map[string]any {
 	return m
 }
 
+func kernelRemoveEnvelope() map[string]any {
+	m := envelopeMap()
+	m["operations"] = []any{map[string]any{"op": "kernel.remove", "version": 1, "params": map[string]any{"kernels": []any{"6.8.0-45-generic"}}}}
+	m["rollback"] = []any{}
+	return m
+}
+
+// updatesEnvelope is an update proposal as the hub drafts it: one
+// packages.upgrade@1 step, with a package.install@1 rollback step per
+// non-kernel package at the version installed when it was drafted.
+func updatesEnvelope() map[string]any {
+	m := envelopeMap()
+	m["operations"] = []any{map[string]any{"op": "packages.upgrade", "version": 1, "params": map[string]any{"packages": []any{
+		map[string]any{"name": "openssl", "version": "3.0.13-0ubuntu3.4"},
+		map[string]any{"name": "curl", "version": "8.5.0-2ubuntu10.5"},
+		map[string]any{"name": "linux-image-generic", "version": "6.8.0-50.51"},
+	}}}}
+	m["rollback"] = []any{
+		map[string]any{"op": "package.install", "version": 1, "params": map[string]any{"name": "openssl", "version": "3.0.13-0ubuntu3.1"}},
+		map[string]any{"op": "package.install", "version": 1, "params": map[string]any{"name": "curl", "version": "8.5.0-2ubuntu10.4"}},
+	}
+	return m
+}
+
 const criticalDef = `{
   "name": "test.critical", "version": 1, "description": "A critical test operation.", "min_tier": "critical",
   "params": {"type":"object","additionalProperties":false,"properties":{}},
@@ -411,6 +435,8 @@ func TestVerify(t *testing.T) {
 			approvals: func(e []byte) []Approval { return []Approval{policyApproval(f, append([]byte(" "), e...))} }, wantCheck: 7},
 		{name: "policy unknown key", envelope: func() []byte { return encode(restartEnvelope()) },
 			approvals: func(e []byte) []Approval { a := policyApproval(f, e); a.KeyID = "policy-2"; return []Approval{a} }, wantCheck: 7},
+		{name: "policy only for old-kernel removal", envelope: func() []byte { return encode(kernelRemoveEnvelope()) },
+			approvals: func(e []byte) []Approval { return []Approval{policyApproval(f, e)} }},
 		{name: "policy plus passkey for non-listed op", envelope: std,
 			approvals: func(e []byte) []Approval { return []Approval{policyApproval(f, e), passkey(f.es, e, assertOpts{})} }},
 	}
@@ -577,5 +603,150 @@ func TestAgentUnitDenyRule(t *testing.T) {
 		if denied != tc.denied {
 			t.Errorf("%s %s denied = %v, want %v", tc.op, tc.unit, denied, tc.denied)
 		}
+	}
+}
+
+func TestPolicyOnlyPackageUpgrades(t *testing.T) {
+	f := getFixture(t)
+	installedNow := map[string]string{
+		"openssl": "3.0.13-0ubuntu3.1", "curl": "8.5.0-2ubuntu10.4", "linux-image-generic": "6.8.0-49.49",
+	}
+	upgrade := func(m map[string]any) []any {
+		return m["operations"].([]any)[0].(map[string]any)["params"].(map[string]any)["packages"].([]any)
+	}
+	install := func(name, version string) map[string]any {
+		return map[string]any{"op": "package.install", "version": 1, "params": map[string]any{"name": name, "version": version}}
+	}
+	cases := []struct {
+		name      string
+		edit      func(m map[string]any)
+		setup     func(v *Verifier)
+		passkey   bool
+		wantIn    string // empty means accept
+		wantQuery bool
+	}{
+		{name: "upgrades with rollback to the installed versions", wantQuery: true},
+		{name: "upgrades without rollback", edit: func(m map[string]any) { m["rollback"] = []any{} }, wantQuery: true},
+		{name: "epoch on both sides", edit: func(m map[string]any) {
+			upgrade(m)[0].(map[string]any)["version"] = "1:3.0.13-0ubuntu3.4"
+			m["rollback"].([]any)[0] = install("openssl", "1:3.0.13-0ubuntu3.1")
+		}, setup: func(v *Verifier) {
+			inner := v.InstalledVersions
+			v.InstalledVersions = func(names []string) (map[string]string, error) {
+				got, err := inner(names)
+				got["openssl"] = "1:3.0.13-0ubuntu3.1"
+				return got, err
+			}
+		}, wantQuery: true},
+		{name: "rollback name not upgraded", edit: func(m map[string]any) {
+			m["rollback"] = append(m["rollback"].([]any), install("nginx", "1.24.0-2ubuntu7"))
+		}, wantIn: "rollback step package.install@1 of nginx only for a package a packages.upgrade@1 operation upgrades"},
+		{name: "rollback version not the installed one", edit: func(m map[string]any) {
+			m["rollback"].([]any)[0] = install("openssl", "3.0.13-0ubuntu3.0")
+		}, wantIn: "only at the installed version 3.0.13-0ubuntu3.1, not 3.0.13-0ubuntu3.0", wantQuery: true},
+		{name: "rollback to the upgrade target", edit: func(m map[string]any) {
+			m["rollback"].([]any)[0] = install("openssl", "3.0.13-0ubuntu3.4")
+		}, wantIn: "only at the installed version", wantQuery: true},
+		{name: "target not newer", edit: func(m map[string]any) {
+			upgrade(m)[1].(map[string]any)["version"] = "8.5.0-2ubuntu10.3"
+		}, wantIn: "packages.upgrade@1 of curl to 8.5.0-2ubuntu10.3: it is not newer than the installed 8.5.0-2ubuntu10.4", wantQuery: true},
+		{name: "target the installed version", edit: func(m map[string]any) {
+			upgrade(m)[1].(map[string]any)["version"] = "8.5.0-2ubuntu10.4"
+		}, wantIn: "not newer", wantQuery: true},
+		{name: "target without the installed epoch", edit: func(m map[string]any) {
+			upgrade(m)[0].(map[string]any)["version"] = "3.0.14-1"
+			m["rollback"] = []any{}
+		}, setup: func(v *Verifier) {
+			v.InstalledVersions = func([]string) (map[string]string, error) {
+				return map[string]string{"openssl": "1:3.0.13-0ubuntu3.1", "curl": "8.5.0-2ubuntu10.4", "linux-image-generic": "6.8.0-49.49"}, nil
+			}
+		}, wantIn: "not newer"},
+		{name: "package not installed", edit: func(m map[string]any) {
+			upgrade(m)[0] = map[string]any{"name": "netcat-openbsd", "version": "1.226-1ubuntu2"}
+			m["rollback"] = []any{}
+		}, wantIn: "packages.upgrade@1 of netcat-openbsd: it is not installed", wantQuery: true},
+		{name: "package.install as an operation", edit: func(m map[string]any) {
+			m["operations"] = []any{install("openssl", "3.0.13-0ubuntu3.4")}
+			m["rollback"] = []any{}
+		}, wantIn: "cannot approve package.install@1 as an operation"},
+		{name: "package.install as an operation beside an upgrade", edit: func(m map[string]any) {
+			m["operations"] = append(m["operations"].([]any), install("openssl", "3.0.13-0ubuntu3.4"))
+		}, wantIn: "cannot approve package.install@1 as an operation"},
+		{name: "package.install rollback without an upgrade", edit: func(m map[string]any) {
+			m["operations"] = []any{map[string]any{"op": "service.restart", "version": 1, "params": map[string]any{"unit": "nginx.service"}}}
+		}, wantIn: "only for a package a packages.upgrade@1 operation upgrades"},
+		{name: "other rollback step", edit: func(m map[string]any) {
+			m["rollback"] = append(m["rollback"].([]any), map[string]any{"op": "package.hold", "version": 1, "params": map[string]any{"name": "openssl"}})
+		}, wantIn: "cannot approve package.hold@1"},
+		{name: "old single-package upgrade", edit: func(m map[string]any) {
+			m["operations"] = []any{map[string]any{"op": "package.upgrade", "version": 1, "params": map[string]any{"name": "openssl", "to": "3.0.13-0ubuntu3.4"}}}
+		}, wantIn: "cannot approve package.upgrade@1"},
+		{name: "dnf refused", setup: func(v *Verifier) { v.PackageManager = "dnf" }, wantIn: `package manager "dnf"`},
+		{name: "no installed versions lookup", setup: func(v *Verifier) { v.InstalledVersions = nil }, wantIn: "can't read installed package versions"},
+		{name: "lookup fails", setup: func(v *Verifier) {
+			v.InstalledVersions = func([]string) (map[string]string, error) { return nil, errors.New("dpkg-query exited with status 2") }
+		}, wantIn: "reading installed package versions failed"},
+		{name: "custom auto-approval list without packages.upgrade", setup: func(v *Verifier) {
+			v.AutoApprove = []string{"service.restart@1"}
+		}, wantIn: "cannot approve packages.upgrade@1"},
+		// Passkey approvals are unaffected: a downgrade, a new package and a
+		// package.install operation are the approver's call.
+		{name: "passkey approves a downgrade and a new package", passkey: true, edit: func(m map[string]any) {
+			upgrade(m)[1].(map[string]any)["version"] = "8.5.0-2ubuntu10.3"
+			upgrade(m)[0] = map[string]any{"name": "netcat-openbsd", "version": "1.226-1ubuntu2"}
+			m["operations"] = append(m["operations"].([]any), install("nginx", "1.24.0-2ubuntu7"))
+		}},
+		{name: "passkey on dnf", passkey: true, setup: func(v *Verifier) { v.PackageManager = "dnf"; v.InstalledVersions = nil }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := newVerifier(t)
+			queried := false
+			v.InstalledVersions = func(names []string) (map[string]string, error) {
+				queried = true
+				out := map[string]string{}
+				for _, n := range names {
+					if ver, ok := installedNow[n]; ok {
+						out[n] = ver
+					}
+				}
+				return out, nil
+			}
+			if c.setup != nil {
+				c.setup(v)
+			}
+			m := updatesEnvelope()
+			if c.edit != nil {
+				c.edit(m)
+			}
+			env := encode(m)
+			approvals := []Approval{policyApproval(f, env)}
+			if c.passkey {
+				approvals = append(approvals, passkey(f.es, env, assertOpts{}))
+			}
+			res, err := v.Verify(env, approvals)
+			if c.wantIn == "" {
+				if err != nil {
+					t.Fatalf("rejected: %v", err)
+				}
+				if res.PolicyOnly == c.passkey {
+					t.Fatalf("PolicyOnly = %v", res.PolicyOnly)
+				}
+				if c.passkey && queried {
+					t.Fatal("a passkey-approved envelope read installed versions")
+				}
+				if c.wantQuery && !queried {
+					t.Fatal("installed versions not read")
+				}
+				return
+			}
+			var r *Rejection
+			if !errors.As(err, &r) || r.Check != CheckApproval || !strings.Contains(r.Reason, c.wantIn) {
+				t.Fatalf("err = %v, want check 7 containing %q", err, c.wantIn)
+			}
+			if c.wantQuery && !queried {
+				t.Fatal("installed versions not read")
+			}
+		})
 	}
 }

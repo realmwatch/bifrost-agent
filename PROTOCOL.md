@@ -342,12 +342,22 @@ In order; the first failure is a `rejected` event and nothing runs.
 7. Approvals satisfy the agent's own rules, with the tier taken from the agent's compiled `min_tier` of each operation and rollback step (never the envelope's `risk_tier`):
    - at least one valid passkey approval, from a key in the current key set;
    - `critical`: valid passkey approvals from two different `owner`s;
-   - a policy approval alone is enough only if every operation and rollback step is in the agent's compiled auto-approval list (`service.restart@1`, from v0.16.0 `collector.upgrade@1`, and from v0.20.0 `agent.upgrade@1`);
+   - a policy approval alone is enough only if every operation and rollback step is in the agent's compiled auto-approval list (`service.restart@1`, from v0.16.0 `collector.upgrade@1`, from v0.20.0 `agent.upgrade@1`, and from v0.23.0 `packages.upgrade@1` and `kernel.remove@1`, with `package.install@1` only as a rollback step that puts back, at the version installed now, a package a `packages.upgrade@1` operation of the same envelope upgrades; see [policy approval of updates](#policy-approval-of-updates));
    - a `passkey_batch` approval counts as a passkey approval only when it passes the [batch checks](#batch-approvals), which include the compiled batch list.
 
 Then it runs the operations in order. If one fails or its health check fails, it runs the rollback steps (if any) and reports `rolled_back`, otherwise `failed`.
 
 From v0.11.0, the agent also lists the failed systemd services (leaving out oneshot ones, which timers run) before the operations and again a few seconds after they all succeed. A service failed afterwards that wasn't before (for example one needrestart restarted after an upgrade, which then couldn't start) fails the change: the agent sends a second `health` event for the last operation with `ok: false` and a `detail` naming the services, then rolls back as for any failed health check. It skips this for envelopes that reboot or replace the agent, and when it can't read the list.
+
+### Policy approval of updates
+
+**Routine updates without a passkey (v0.23.0).** An organization's policy key alone may approve the hub's update proposals and old-kernel removal. The agent checks, at check 7 and only when no valid passkey approval is present:
+
+- every `packages.upgrade@1` package is installed now and its target version is strictly newer than the installed one, compared as dpkg compares versions (epoch, then upstream version, then revision), so a policy key can't install a new package or downgrade one. Installed versions are read as the `packages` state tool reads them (`dpkg-query -W`, packages in an installed state only). On dnf hosts the agent has no rpm version comparison, so it refuses `packages.upgrade@1` under a policy approval alone;
+- `package.install@1` is allowed only as a rollback step, only for a package a `packages.upgrade@1` operation of the same envelope upgrades, and only at the version installed now (the one the hub recorded when it drafted the proposal, so a proposal drafted before the package changed is refused). As an operation, or anywhere else, it needs a passkey;
+- `kernel.remove@1` needs nothing more: when it runs, it already removes only kernels older than the running one and not the newest installed.
+
+The single-package `package.upgrade@1` of older proposals still needs a passkey. Envelopes with a passkey approval are checked as before.
 
 ## Approver app ↔ hub
 

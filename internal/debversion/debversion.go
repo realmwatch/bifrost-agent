@@ -1,5 +1,7 @@
 package debversion
 
+import "strings"
+
 // Compare orders two strings as dpkg orders versions (its verrevcmp):
 // runs of non-digits compare character by character, with letters before
 // other characters and "~" before everything, even the end; runs of digits
@@ -38,6 +40,33 @@ func Compare(a, b string) int {
 		}
 	}
 	return 0
+}
+
+// CompareVersions orders two Debian package versions as dpkg does:
+// [epoch:]upstream[-revision], with a missing epoch 0 and a missing
+// revision empty, compared epoch first, then upstream, then revision, each
+// with Compare. Unlike Compare on whole strings, 1:1.0 sorts after 2.0.
+func CompareVersions(a, b string) int {
+	ae, au, ar := splitVersion(a)
+	be, bu, br := splitVersion(b)
+	if c := Compare(ae, be); c != 0 {
+		return c
+	}
+	if c := Compare(au, bu); c != 0 {
+		return c
+	}
+	return Compare(ar, br)
+}
+
+func splitVersion(v string) (epoch, upstream, revision string) {
+	epoch = "0"
+	if e, rest, ok := strings.Cut(v, ":"); ok {
+		epoch, v = e, rest
+	}
+	if i := strings.LastIndexByte(v, '-'); i >= 0 {
+		return epoch, v[:i], v[i+1:]
+	}
+	return epoch, v, ""
 }
 
 // order is the weight of the first character of s in a non-digit run; an
