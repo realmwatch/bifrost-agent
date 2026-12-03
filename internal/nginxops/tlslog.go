@@ -328,7 +328,7 @@ func (e *Env) TLSLog(ctx context.Context) error {
 		var err error
 		for try := 1; try <= probeTries; try++ {
 			if _, err = os.Stat(e.path(tlsLogFile)); err == nil {
-				return nil
+				return e.tlsLogFileMode(gid)
 			}
 			e.sleep(time.Second)
 		}
@@ -341,6 +341,28 @@ func (e *Env) TLSLog(ctx context.Context) error {
 		return err
 	}
 	e.say("nginx logs TLS connections of %d server(s) to %s: %d line(s) in %d file(s) changed, %s written, nginx -t passed and nginx reloaded", n, tlsLogFile, len(changes), len(files), logrotateTLS)
+	return nil
+}
+
+// tlsLogFileMode makes the log nginx just created 0640 and group heimdall,
+// as logrotate's create line makes every later one, keeping its owner
+// (nginx's master creates it as root, and gives it to the worker user when
+// it reopens logs), then checks it took.
+func (e *Env) tlsLogFileMode(gid int) error {
+	path := e.path(tlsLogFile)
+	if err := os.Chmod(path, 0o640); err != nil {
+		return fmt.Errorf("setting %s to 0640: %w", tlsLogFile, err)
+	}
+	if err := e.chown(path, -1, gid); err != nil {
+		return fmt.Errorf("setting %s's group to %s: %w", tlsLogFile, tlsLogGroup, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != 0o640 {
+		return fmt.Errorf("%s is %04o, not 0640", tlsLogFile, info.Mode().Perm())
+	}
 	return nil
 }
 
