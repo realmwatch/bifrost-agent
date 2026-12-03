@@ -146,8 +146,11 @@ func TestTLSLogThenRemove(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o750 {
 		t.Errorf("log dir: %v %v", info, err)
 	}
-	if len(*chowns) == 0 || (*chowns)[0] != (chownCall{tlsLogDir, 0, 998}) {
+	if len(*chowns) == 0 || (*chowns)[0] != (chownCall{tlsLogDir, 0, 998}) || (*chowns)[len(*chowns)-1] != (chownCall{tlsLogFile, -1, 998}) {
 		t.Errorf("chowns = %+v", *chowns)
+	}
+	if info, err := os.Stat(filepath.Join(e.Root, tlsLogFile)); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("log file: %v %v", info, err)
 	}
 	if !strings.Contains(out.String(), "nginx logs TLS connections of 2 server(s) to /var/log/heimdall-tls/tls.log: 3 line(s) in 3 file(s) changed") {
 		t.Errorf("output:\n%s", out)
