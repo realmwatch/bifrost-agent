@@ -1,0 +1,73 @@
+{
+  "name": "certbot.key_type",
+  "version": 1,
+  "description": "Move one certbot certificate to an ECDSA key. It refuses unless /etc/letsencrypt/renewal/<cert>.conf exists, its authenticator isn't manual, reuse_key isn't on, certbot (/snap/bin, /usr/bin or /usr/local/bin) is 1.10 or newer, and nginx -t passes when nginx is installed; the name may not contain '..'. When live/<cert>/cert.pem already has an ECDSA key on that curve it does nothing. It backs up the renewal file and the four live symlinks (cert, chain, fullchain, privkey: which archive version each points to) under /var/backups/certbot-key, then runs certbot renew --cert-name <cert> --key-type ecdsa --elliptic-curve <curve> --force-renewal --non-interactive --no-random-sleep-on-renew (10 minute limit), which issues a new certificate now through the renewal file's authenticator and hooks and saves the key type for later renewals. live/<cert>/cert.pem must then hold an ECDSA key on that curve, and nginx -t and a reload must pass when nginx is installed. If any step fails, the renewal file and symlinks are put back, archive files newer than the ones they point to move into the backup, and nginx is reloaded. Issuance counts against Let's Encrypt's rate limits.",
+  "min_tier": "medium",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cert",
+      "key_type",
+      "curve"
+    ],
+    "properties": {
+      "cert": {
+        "type": "string",
+        "description": "The certbot certificate (lineage) name, as /etc/letsencrypt/renewal/<cert>.conf names it, such as example.com.",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$",
+        "maxLength": 255
+      },
+      "key_type": {
+        "type": "string",
+        "description": "The key type. Only ecdsa.",
+        "enum": [
+          "ecdsa"
+        ],
+        "maxLength": 8
+      },
+      "curve": {
+        "type": "string",
+        "description": "The ECDSA curve: secp256r1 (P-256, certbot's default) or secp384r1 (P-384).",
+        "enum": [
+          "secp256r1",
+          "secp384r1"
+        ],
+        "maxLength": 16
+      }
+    }
+  },
+  "rollback": "certbot.key_type_restore",
+  "irreversible": false,
+  "health_check": "certbot renew passes, the new certificate has the ECDSA key asked for, and nginx -t and the reload pass; otherwise the previous certificate is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "certbot",
+        "key-type",
+        "{cert}",
+        "{key_type}",
+        "{curve}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "certbot",
+        "key-type",
+        "{cert}",
+        "{key_type}",
+        "{curve}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent certbot key-type *",
+      "dnf": "/usr/local/bin/bifrost-agent certbot key-type *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

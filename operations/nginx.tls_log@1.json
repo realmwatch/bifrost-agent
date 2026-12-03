@@ -1,0 +1,50 @@
+{
+  "name": "nginx.tls_log",
+  "version": 1,
+  "description": "Make nginx log each TLS connection's protocol, cipher and key exchange group for Heimdall's collector. It refuses unless the heimdall group exists (the monitoring collector is installed) and nginx is 1.21.5 or newer ($ssl_curve), and nginx -t must pass first. It adds log_format heimdall_tls '$time_iso8601 $server_name $ssl_protocol $ssl_cipher $ssl_curve' right after 'http {' (unless http{} has it), and, right after the '{' of every server{} with an ssl or quic listen or 'ssl on', access_log /var/log/heimdall-tls/tls.log heimdall_tls; servers with access_log off are skipped and reported. nginx doesn't inherit access_log into a block that sets its own, so a server with no access_log of its own also gets http{}'s access_log lines (or nginx's default log) copied next to it and keeps logging where it did. No access_log goes in http{}. It creates /var/log/heimdall-tls root:heimdall 0750 and writes /etc/logrotate.d/heimdall-tls (daily, rotate 7, compressed, create 0640 root heimdall, nginx reopens its logs after rotating). Each changed file is backed up under /var/backups/nginx-tls-log first, keeping mode and owner, with the exact lines changed; then nginx -t, a reload, and /var/log/heimdall-tls/tls.log must exist. If any step fails, every file is put back, the logrotate rule removed and nginx reloaded. Does nothing when every TLS server already logs there. The dry run prints the lines it would change.",
+  "min_tier": "medium",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": "nginx.tls_log_remove",
+  "irreversible": false,
+  "health_check": "nginx -t, the reload and the log file appearing pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-log"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-log"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-log-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-log-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent nginx tls-log",
+      "dnf": "/usr/local/bin/bifrost-agent nginx tls-log"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

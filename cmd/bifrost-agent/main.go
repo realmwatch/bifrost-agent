@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/realmwatch/bifrost-agent/internal/catalog"
+	"github.com/realmwatch/bifrost-agent/internal/certbotops"
 	"github.com/realmwatch/bifrost-agent/internal/config"
 	"github.com/realmwatch/bifrost-agent/internal/daemon"
 	"github.com/realmwatch/bifrost-agent/internal/enroll"
@@ -106,6 +107,19 @@ Commands:
                        Comment out the sshd_config lines enabling algorithms
                        outside OpenSSH's defaults and back, or print what that
                        would change (root).
+  nginx tls-pq-plan [POLICY] | tls-pq practical|cnsa2 | tls-pq-restore
+                       Offer post-quantum (ML-KEM) key exchange in nginx and
+                       back, or print what that would change (root).
+  nginx tls-log-plan | tls-log | tls-log-remove
+                       Log each TLS connection's protocol, cipher and group
+                       to /var/log/heimdall-tls/tls.log and back, or print
+                       what that would change (root).
+  ssh pq-kex-plan | pq-kex | pq-kex-restore
+                       Make sshd offer post-quantum key exchange first and
+                       back, or print what that would change (root).
+  certbot key-type CERT ecdsa secp256r1|secp384r1 | key-type-restore CERT
+                       Renew one certbot certificate with an ECDSA key, or
+                       put the previous certificate back (root).
   ssh hostkey-remove dsa | hostkey-restore dsa
                        Move an unused DSA host key to a backup, or back
                        (root).
@@ -160,6 +174,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdNginx(rest, stdout)
 	case "ssh":
 		err = cmdSSH(rest, stdout)
+	case "certbot":
+		err = cmdCertbot(rest, stdout)
 	case "help", "-h", "--help":
 		fmt.Fprintf(stdout, usage, strings.Join(state.ToolNames(), ", "))
 		return ExitOK
@@ -188,11 +204,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // cmdNginx runs the nginx operations through sudo: nginx.http2_off,
 // nginx.http2_restore, nginx.check, nginx.source.nginx_org,
-// nginx.source.restore, nginx.tls_intermediate and nginx.tls_restore, and
-// the nginx_http2, nginx_source and TLS plan reports.
+// nginx.source.restore, nginx.tls_intermediate, nginx.tls_restore,
+// nginx.tls_pq, nginx.tls_pq_restore, nginx.tls_log and
+// nginx.tls_log_remove, and the nginx_http2, nginx_source, TLS, PQ and TLS
+// log plan reports.
 func cmdNginx(args []string, stdout io.Writer) error {
-	if len(args) != 1 || !map[string]bool{"http2-plan": true, "http2-off": true, "http2-restore": true, "check": true, "source-plan": true, "to-nginx-org": true, "source-restore": true, "tls-plan": true, "tls-intermediate": true, "tls-restore": true}[args[0]] {
-		return usageError{"usage: bifrost-agent nginx http2-plan | http2-off | http2-restore | check | source-plan | to-nginx-org | source-restore | tls-plan | tls-intermediate | tls-restore"}
+	n := len(args)
+	policy := map[string]bool{nginxops.PolicyPractical: true, nginxops.PolicyCNSA2: true}
+	valid := n == 1 && map[string]bool{"http2-plan": true, "http2-off": true, "http2-restore": true, "check": true, "source-plan": true, "to-nginx-org": true, "source-restore": true, "tls-plan": true, "tls-intermediate": true, "tls-restore": true, "tls-pq-plan": true, "tls-pq-restore": true, "tls-log-plan": true, "tls-log": true, "tls-log-remove": true}[args[0]] ||
+		n == 2 && (args[0] == "tls-pq" || args[0] == "tls-pq-plan") && policy[args[1]]
+	if !valid {
+		return usageError{"usage: bifrost-agent nginx http2-plan | http2-off | http2-restore | check | source-plan | to-nginx-org | source-restore | tls-plan | tls-intermediate | tls-restore | tls-pq-plan [POLICY] | tls-pq POLICY | tls-pq-restore | tls-log-plan | tls-log | tls-log-remove"}
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("nginx " + args[0] + " must run as root")
@@ -230,19 +252,45 @@ func cmdNginx(args []string, stdout io.Writer) error {
 		return e.TLSIntermediate(ctx)
 	case "tls-restore":
 		return e.TLSRestore(ctx)
+	case "tls-pq-plan":
+		pol := nginxops.PolicyPractical
+		if n == 2 {
+			pol = args[1]
+		}
+		p, err := e.PQPlanFor(ctx, pol)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(p)
+	case "tls-pq":
+		return e.TLSPQ(ctx, args[1])
+	case "tls-pq-restore":
+		return e.TLSPQRestore(ctx)
+	case "tls-log-plan":
+		p, err := e.TLSLogPlanFor(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(p)
+	case "tls-log":
+		return e.TLSLog(ctx)
+	case "tls-log-remove":
+		return e.TLSLogRemove(ctx)
 	}
 	return e.Check(ctx)
 }
 
 // cmdSSH runs the OpenSSH server operations through sudo:
-// ssh.crypto_defaults, ssh.crypto_restore, ssh.hostkey_remove and
-// ssh.hostkey_restore, and the crypto plan report.
+// ssh.crypto_defaults, ssh.crypto_restore, ssh.pq_kex, ssh.pq_kex_restore,
+// ssh.hostkey_remove and ssh.hostkey_restore, and the crypto and PQ plan
+// reports.
 func cmdSSH(args []string, stdout io.Writer) error {
 	n := len(args)
-	valid := n >= 1 && ((args[0] == "crypto-plan" || args[0] == "crypto-defaults" || args[0] == "crypto-restore") && n == 1 ||
+	valid := n >= 1 && ((args[0] == "crypto-plan" || args[0] == "crypto-defaults" || args[0] == "crypto-restore" ||
+		args[0] == "pq-kex-plan" || args[0] == "pq-kex" || args[0] == "pq-kex-restore") && n == 1 ||
 		(args[0] == "hostkey-remove" || args[0] == "hostkey-restore") && n == 2)
 	if !valid {
-		return usageError{"usage: bifrost-agent ssh crypto-plan | crypto-defaults | crypto-restore | hostkey-remove TYPE | hostkey-restore TYPE"}
+		return usageError{"usage: bifrost-agent ssh crypto-plan | crypto-defaults | crypto-restore | pq-kex-plan | pq-kex | pq-kex-restore | hostkey-remove TYPE | hostkey-restore TYPE"}
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("ssh " + args[0] + " must run as root")
@@ -260,10 +308,42 @@ func cmdSSH(args []string, stdout io.Writer) error {
 		return e.CryptoDefaults(ctx)
 	case "crypto-restore":
 		return e.CryptoRestore(ctx)
+	case "pq-kex-plan":
+		p, err := e.PQPlanFor(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(p)
+	case "pq-kex":
+		return e.PQKex(ctx)
+	case "pq-kex-restore":
+		return e.PQKexRestore(ctx)
 	case "hostkey-remove":
 		return e.HostKeyRemove(ctx, args[1])
 	}
 	return e.HostKeyRestore(ctx, args[1])
+}
+
+// cmdCertbot runs the certbot operations through sudo: certbot.key_type
+// and certbot.key_type_restore.
+func cmdCertbot(args []string, stdout io.Writer) error {
+	n := len(args)
+	valid := n >= 1 && (args[0] == "key-type" && n == 4 || args[0] == "key-type-restore" && n == 2)
+	if !valid {
+		return usageError{"usage: bifrost-agent certbot key-type CERT ecdsa CURVE | key-type-restore CERT"}
+	}
+	if err := certbotops.ValidCertName(args[1]); err != nil {
+		return usageError{err.Error()}
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("certbot " + args[0] + " must run as root")
+	}
+	e := &certbotops.Env{Runner: runner.Exec{}, Now: time.Now, Out: stdout}
+	ctx := context.Background()
+	if args[0] == "key-type" {
+		return e.KeyType(ctx, args[1], args[2], args[3])
+	}
+	return e.KeyTypeRestore(ctx, args[1])
 }
 
 // cmdPHP runs the PHP operations through sudo: php.remove, php.restore,

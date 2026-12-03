@@ -1,0 +1,50 @@
+{
+  "name": "nginx.tls_pq_restore",
+  "version": 1,
+  "description": "Rollback of nginx.tls_pq: put back exactly the lines each earlier nginx.tls_pq changed (newest first), then nginx -t and a reload. It refuses, changing nothing, if any of those lines has changed since. If nginx -t or the reload fails, every file is put back as it was. Does nothing when there's no change to put back. The dry run lists what it would put back.",
+  "min_tier": "medium",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "nginx -t and the reload pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-pq-restore"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-pq-restore"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-pq-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "nginx",
+        "tls-pq-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent nginx tls-pq-restore",
+      "dnf": "/usr/local/bin/bifrost-agent nginx tls-pq-restore"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

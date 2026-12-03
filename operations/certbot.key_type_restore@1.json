@@ -1,0 +1,50 @@
+{
+  "name": "certbot.key_type_restore",
+  "version": 1,
+  "description": "Rollback of certbot.key_type: from the newest unrestored backup of that certificate, put the renewal file back and point the four live symlinks at the archive files they pointed at before (archive files newer than those move into the backup, so certbot sees no pending version), then nginx -t and a reload when nginx is installed. Nothing is issued. It refuses, changing nothing, if those archive files are gone. Does nothing when there's no change to put back.",
+  "min_tier": "medium",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "cert"
+    ],
+    "properties": {
+      "cert": {
+        "type": "string",
+        "description": "The certbot certificate (lineage) name, as /etc/letsencrypt/renewal/<cert>.conf names it, such as example.com.",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$",
+        "maxLength": 255
+      }
+    }
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "The symlinks and renewal file are back, and nginx -t and the reload pass.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "certbot",
+        "key-type-restore",
+        "{cert}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "certbot",
+        "key-type-restore",
+        "{cert}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent certbot key-type-restore *",
+      "dnf": "/usr/local/bin/bifrost-agent certbot key-type-restore *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}
