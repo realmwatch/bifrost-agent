@@ -29,6 +29,8 @@ type Env struct {
 	Out    io.Writer
 	// Sleep waits between TLS probes; nil sleeps (tests skip it).
 	Sleep func(time.Duration)
+	// Chown sets a path's owner; nil is os.Chown (tests record it).
+	Chown func(path string, uid, gid int) error
 }
 
 func (e *Env) path(p string) string { return filepath.Join(e.Root, p) }

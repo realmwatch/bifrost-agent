@@ -23,6 +23,10 @@ bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl restart *
 bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl start *
 # service.stop@1
 bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl stop *
+# certbot.key_type@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent certbot key-type *
+# certbot.key_type_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent certbot key-type-restore *
 # kernel.remove@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent kernel remove *
 # nginx.check@1
@@ -35,6 +39,14 @@ bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx http2-restore
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx source-restore
 # nginx.tls_intermediate@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-intermediate
+# nginx.tls_log@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-log
+# nginx.tls_log_remove@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-log-remove
+# nginx.tls_pq@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-pq *
+# nginx.tls_pq_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-pq-restore
 # nginx.tls_restore@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent nginx tls-restore
 # nginx.source.nginx_org@1
@@ -83,6 +95,10 @@ bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh crypto-restore
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh hostkey-remove *
 # ssh.hostkey_restore@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh hostkey-restore *
+# ssh.pq_kex@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh pq-kex
+# ssh.pq_kex_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent ssh pq-kex-restore
 # agent.upgrade@1
 bifrost ALL=(root) NOPASSWD: /usr/local/lib/bifrost-agent/install.sh --self-upgrade *
 # collector.upgrade@1

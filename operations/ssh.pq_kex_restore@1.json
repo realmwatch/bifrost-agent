@@ -1,0 +1,50 @@
+{
+  "name": "ssh.pq_kex_restore",
+  "version": 1,
+  "description": "Rollback of ssh.pq_kex: put back exactly the line each earlier ssh.pq_kex changed and remove the drop-in it created (newest first), then sshd -t and a reload. It refuses, changing nothing, if any of those lines or the drop-in has changed since. If sshd -t or the reload fails, everything is put back as it was. Does nothing when there's no change to put back. The dry run lists what it would put back.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "sshd -t and the reload pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-restore"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-restore"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh pq-kex-restore",
+      "dnf": "/usr/local/bin/bifrost-agent ssh pq-kex-restore"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

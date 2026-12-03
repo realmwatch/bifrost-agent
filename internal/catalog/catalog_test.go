@@ -19,17 +19,18 @@ func TestEmbeddedCatalog(t *testing.T) {
 	want := []string{
 		"agent.upgrade@1",
 		"apt.source.disable@1", "apt.source.restore@1", "apt.source.retarget@1",
+		"certbot.key_type@1", "certbot.key_type_restore@1",
 		"collector.upgrade@1",
 		"kernel.remove@1",
 		"nginx.check@1", "nginx.http2_off@1", "nginx.http2_restore@1", "nginx.source.nginx_org@1", "nginx.source.restore@1",
-		"nginx.tls_intermediate@1", "nginx.tls_restore@1",
+		"nginx.tls_intermediate@1", "nginx.tls_log@1", "nginx.tls_log_remove@1", "nginx.tls_pq@1", "nginx.tls_pq_restore@1", "nginx.tls_restore@1",
 		"nodejs.default_switch@1", "nodejs.install@1", "nodejs.remove@1", "nodejs.restore@1", "nodejs.switch_site@1", "nodejs.update@1",
 		"package.hold@1", "package.install@1", "package.refresh@1", "package.unhold@1", "package.upgrade@1",
 		"packages.remove_obsolete@1", "packages.upgrade@1",
 		"php.install@1", "php.remove@1", "php.restore@1", "php.source.restore@1", "php.source.sury_org@1", "php.switch_site@1",
 		"service.disable@1", "service.enable@1", "service.reload@1", "service.restart@1", "service.start@1", "service.stop@1",
 		"site.disable@1", "site.enable@1",
-		"ssh.crypto_defaults@1", "ssh.crypto_restore@1", "ssh.hostkey_remove@1", "ssh.hostkey_restore@1",
+		"ssh.crypto_defaults@1", "ssh.crypto_restore@1", "ssh.hostkey_remove@1", "ssh.hostkey_restore@1", "ssh.pq_kex@1", "ssh.pq_kex_restore@1",
 		"system.reboot@1",
 	}
 	if got := c.Keys(); !reflect.DeepEqual(got, want) {
@@ -53,6 +54,8 @@ func TestEmbeddedCatalog(t *testing.T) {
 		"nginx.check@1": TierLow, "nginx.http2_off@1": TierMedium, "nginx.http2_restore@1": TierMedium, "nginx.source.nginx_org@1": TierHigh, "nginx.source.restore@1": TierHigh,
 		"nginx.tls_intermediate@1": TierMedium, "nginx.tls_restore@1": TierMedium,
 		"ssh.hostkey_remove@1": TierLow, "ssh.hostkey_restore@1": TierLow, "ssh.crypto_defaults@1": TierHigh, "ssh.crypto_restore@1": TierHigh,
+		"nginx.tls_pq@1": TierMedium, "nginx.tls_pq_restore@1": TierMedium, "ssh.pq_kex@1": TierHigh, "ssh.pq_kex_restore@1": TierHigh,
+		"certbot.key_type@1": TierMedium, "certbot.key_type_restore@1": TierMedium, "nginx.tls_log@1": TierMedium, "nginx.tls_log_remove@1": TierMedium,
 	}
 	for _, d := range c.Definitions() {
 		if d.MinTier != tiers[d.Key()] {
@@ -227,7 +230,7 @@ func TestExport(t *testing.T) {
 	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.CatalogVersion != "0.1.0" || len(doc.Operations) != 45 {
+	if doc.CatalogVersion != "0.1.0" || len(doc.Operations) != 53 {
 		t.Fatalf("doc = %+v", doc)
 	}
 	wantKeys := []string{"description", "dry_run", "files_written", "health_check", "irreversible", "min_tier", "name", "params", "rollback", "version"}

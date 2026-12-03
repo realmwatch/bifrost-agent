@@ -38,15 +38,23 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("%v = %d %q", args, code, errOut)
 		}
 	}
-	for _, args := range [][]string{{"ssh"}, {"ssh", "hostkey-remove"}, {"ssh", "hostkey-restore", "dsa", "x"}, {"ssh", "crypto-defaults", "x"}, {"ssh", "bogus"}} {
+	for _, args := range [][]string{{"ssh"}, {"ssh", "hostkey-remove"}, {"ssh", "hostkey-restore", "dsa", "x"}, {"ssh", "crypto-defaults", "x"}, {"ssh", "pq-kex", "x"}, {"ssh", "bogus"}} {
 		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent ssh") {
 			t.Fatalf("%v = %d %q", args, code, errOut)
 		}
 	}
-	for _, args := range [][]string{{"nginx"}, {"nginx", "tls-intermediate", "x"}, {"nginx", "tls-bogus"}} {
+	for _, args := range [][]string{{"nginx"}, {"nginx", "tls-intermediate", "x"}, {"nginx", "tls-bogus"}, {"nginx", "tls-pq"}, {"nginx", "tls-pq", "strict"}, {"nginx", "tls-pq-restore", "cnsa2"}, {"nginx", "tls-log", "x"}} {
 		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent nginx") {
 			t.Fatalf("%v = %d %q", args, code, errOut)
 		}
+	}
+	for _, args := range [][]string{{"certbot"}, {"certbot", "key-type", "example.com", "ecdsa"}, {"certbot", "key-type-restore"}, {"certbot", "bogus", "example.com"}} {
+		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent certbot") {
+			t.Fatalf("%v = %d %q", args, code, errOut)
+		}
+	}
+	if code, _, errOut := runCLI("certbot", "key-type-restore", "../etc"); code != ExitUsage || !strings.Contains(errOut, "isn't a certbot certificate name") {
+		t.Fatalf("= %d %q", code, errOut)
 	}
 	code, out, _ := runCLI("operations", "export")
 	var doc map[string]any

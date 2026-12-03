@@ -1,0 +1,50 @@
+{
+  "name": "ssh.pq_kex",
+  "version": 1,
+  "description": "Make sshd offer post-quantum key exchange first. OpenSSH's version comes from ssh -V: mlkem768x25519-sha256 from 9.9, sntrup761x25519-sha512@openssh.com from 8.5; below 8.5 it refuses. It reads /etc/ssh/sshd_config and every file it includes as ssh.crypto_defaults does; only the first KexAlgorithms sshd reads counts (the first value wins; drop-ins included at the top are read first). With none, OpenSSH 9.0 and newer already default to post-quantum key exchange, so it does nothing; before 9.0 it adds KexAlgorithms ^sntrup761x25519-sha512@openssh.com in a new /etc/ssh/sshd_config.d/00-bifrost-pq-kex.conf, refusing unless sshd_config includes that directory outside a Match block. Otherwise that line is rewritten in place: a plain or '^' list gets the post-quantum names in front (mlkem768x25519-sha256 first when there is one), the rest kept in order without duplicates; a '+' list becomes the '^' form with the post-quantum names in front (the same algorithms: the client's order picks); a '-' list drops the entries that remove them (commented out with '# bifrost: ' when nothing is left; before 9.0 it becomes an explicit list: the post-quantum names, then what sshd -T uses now). A line outside /etc/ssh, such as a system crypto policy, is refused. sshd -t must pass first. The changed file is backed up under /var/backups/ssh-pq first, keeping mode and owner, with the exact line changed; then sshd -t and a reload (never a restart). Then sshd -T must list the post-quantum name, and for every ListenAddress ssh-keyscan must find each host key type, and ssh without credentials, once with any key exchange and once offering only the post-quantum one, must get to 'Permission denied'. If any step fails, everything is put back, sshd -t runs and sshd is reloaded. Does nothing when the list already starts with the post-quantum names. The dry run prints the line it would change.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "rollback": "ssh.pq_kex_restore",
+  "irreversible": false,
+  "health_check": "sshd -t, the reload and the SSH probes pass; otherwise every file is put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex"
+      ]
+    },
+    "dry_run_argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-plan"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "ssh",
+        "pq-kex-plan"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent ssh pq-kex",
+      "dnf": "/usr/local/bin/bifrost-agent ssh pq-kex"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}
