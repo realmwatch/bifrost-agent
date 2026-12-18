@@ -18,6 +18,7 @@ func TestEmbeddedCatalog(t *testing.T) {
 	}
 	want := []string{
 		"agent.upgrade@1",
+		"apt.repo_key@1", "apt.repo_key_restore@1",
 		"apt.source.disable@1", "apt.source.restore@1", "apt.source.retarget@1",
 		"certbot.key_type@1", "certbot.key_type_restore@1",
 		"collector.upgrade@1",
@@ -56,6 +57,7 @@ func TestEmbeddedCatalog(t *testing.T) {
 		"ssh.hostkey_remove@1": TierLow, "ssh.hostkey_restore@1": TierLow, "ssh.crypto_defaults@1": TierHigh, "ssh.crypto_restore@1": TierHigh,
 		"nginx.tls_pq@1": TierMedium, "nginx.tls_pq_restore@1": TierMedium, "ssh.pq_kex@1": TierHigh, "ssh.pq_kex_restore@1": TierHigh,
 		"certbot.key_type@1": TierMedium, "certbot.key_type_restore@1": TierMedium, "nginx.tls_log@1": TierMedium, "nginx.tls_log_remove@1": TierMedium,
+		"apt.repo_key@1": TierHigh, "apt.repo_key_restore@1": TierHigh,
 	}
 	for _, d := range c.Definitions() {
 		if d.MinTier != tiers[d.Key()] {
@@ -230,7 +232,7 @@ func TestExport(t *testing.T) {
 	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.CatalogVersion != "0.1.0" || len(doc.Operations) != 53 {
+	if doc.CatalogVersion != "0.1.0" || len(doc.Operations) != 55 {
 		t.Fatalf("doc = %+v", doc)
 	}
 	wantKeys := []string{"description", "dry_run", "files_written", "health_check", "irreversible", "min_tier", "name", "params", "rollback", "version"}
@@ -485,12 +487,27 @@ func TestStringListArgument(t *testing.T) {
 	if _, err := Parse([]byte(def(list, `["/bin/x","{*names}"]`))); err != nil {
 		t.Fatalf("valid string list rejected: %v", err)
 	}
+	// minItems 0: an empty list fills no argument.
+	empty, err := Parse([]byte(def(strings.Replace(list, `"minItems":1,`, `"minItems":0,`, 1), `["/bin/x","y","{*names}"]`)))
+	if err != nil {
+		t.Fatalf("string list with minItems 0 rejected: %v", err)
+	}
+	if err := empty.Params.Validate(map[string]any{"names": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if exp, err := empty.Expand(PackageManagerApt, map[string]any{"names": []any{}}); err != nil || strings.Join(exp.Argv, " ") != "/bin/x y" {
+		t.Fatalf("empty list = %v, %v", exp, err)
+	}
+	if SudoRule([]string{"/bin/x", "y", "{*names}"}) != "/bin/x y *" {
+		t.Fatal("sudo rule")
+	}
 	cases := map[string]string{
 		"not last":         def(list, `["/bin/x","{*names}","y"]`),
 		"no pattern":       def(strings.Replace(list, `"pattern":"^[a-z]+$",`, ``, 1), `["/bin/x","{*names}"]`),
 		"unanchored":       def(strings.Replace(list, `"^[a-z]+$"`, `"[a-z]+"`, 1), `["/bin/x","{*names}"]`),
 		"no maxLength":     def(strings.Replace(list, `,"maxLength":10`, ``, 1), `["/bin/x","{*names}"]`),
 		"unbounded":        def(strings.Replace(list, `"maxItems":5,`, ``, 1), `["/bin/x","{*names}"]`),
+		"no minItems":      def(strings.Replace(list, `"minItems":1,`, ``, 1), `["/bin/x","{*names}"]`),
 		"optional":         def(strings.Replace(list, `"required":["names"],`, ``, 1), `["/bin/x","{*names}"]`),
 		"objects":          def(`{"type":"object","additionalProperties":false,"required":["names"],"properties":{"names":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","additionalProperties":false,"properties":{}}}}}`, `["/bin/x","{*names}"]`),
 		"undeclared param": def(list, `["/bin/x","{*other}"]`),
@@ -499,5 +516,70 @@ func TestStringListArgument(t *testing.T) {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAptRepoKeyParams(t *testing.T) {
+	c := MustEmbedded()
+	d, ok := c.Get("apt.repo_key", 1)
+	if !ok {
+		t.Fatal("apt.repo_key@1 missing")
+	}
+	fpr := strings.Repeat("A", 40)
+	good := func() map[string]any {
+		return map[string]any{"id": "repo-2026", "rev": json.Number("2"), "repo_uri_prefix": "https://packages.example.com/deb",
+			"key_url": "https://packages.example.com/gpg", "fpr": strings.Repeat("B", 40), "compromised_fprs": []any{fpr},
+			"keyring_path": "/usr/share/keyrings/example-archive-keyring.gpg"}
+	}
+	if err := d.Params.Validate(good()); err != nil {
+		t.Fatal(err)
+	}
+	exp, err := d.Expand(PackageManagerApt, good())
+	want := "/usr/local/bin/bifrost-agent apt repo-key repo-2026 2 https://packages.example.com/deb https://packages.example.com/gpg " +
+		strings.Repeat("B", 40) + " /usr/share/keyrings/example-archive-keyring.gpg " + fpr
+	if err != nil || strings.Join(exp.Argv, " ") != want {
+		t.Fatalf("argv = %v, %v", exp, err)
+	}
+	none := good()
+	none["compromised_fprs"] = []any{}
+	if exp, err := d.Expand(PackageManagerApt, none); err != nil || len(exp.Argv) != 9 {
+		t.Fatalf("no compromised keys: %v, %v", exp, err)
+	}
+	many := []any{}
+	for i := 0; i < 21; i++ {
+		many = append(many, fmt.Sprintf("%040X", i))
+	}
+	for name, bad := range map[string]map[string]any{
+		"id":               {"id": "Repo"},
+		"rev 0":            {"rev": json.Number("0")},
+		"rev string":       {"rev": "1"},
+		"prefix http":      {"repo_uri_prefix": "http://packages.example.com/deb"},
+		"prefix query":     {"repo_uri_prefix": "https://packages.example.com/deb?a=b"},
+		"prefix space":     {"repo_uri_prefix": "https://packages.example.com/deb x"},
+		"key leading dash": {"key_url": "-https://packages.example.com/gpg"},
+		"fpr lowercase":    {"fpr": strings.Repeat("b", 40)},
+		"fpr key id":       {"fpr": strings.Repeat("B", 16)},
+		"compromised bad":  {"compromised_fprs": []any{"0x" + fpr[2:]}},
+		"too many":         {"compromised_fprs": many},
+		"keyring dir":      {"keyring_path": "/etc/apt/trusted.gpg.d/example.gpg"},
+		"keyring dots":     {"keyring_path": "/usr/share/keyrings/../x.gpg"},
+		"extra":            {"trusted": "yes"},
+	} {
+		p := good()
+		for k, v := range bad {
+			p[k] = v
+		}
+		if err := d.Params.Validate(p); err == nil {
+			t.Errorf("%s: passed the schema", name)
+		}
+	}
+	missing := good()
+	delete(missing, "compromised_fprs")
+	if err := d.Params.Validate(missing); err == nil {
+		t.Error("compromised_fprs isn't required")
+	}
+	r, _ := c.Get("apt.repo_key_restore", 1)
+	if d.Rollback != "apt.repo_key_restore" || r.Sudo[PackageManagerApt] != "/usr/local/bin/bifrost-agent apt repo-key-restore *" {
+		t.Errorf("rollback %v, sudo %q", d.Rollback, r.Sudo[PackageManagerApt])
 	}
 }

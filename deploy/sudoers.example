@@ -23,6 +23,10 @@ bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl restart *
 bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl start *
 # service.stop@1
 bifrost ALL=(root) NOPASSWD: /usr/bin/systemctl stop *
+# apt.repo_key@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent apt repo-key *
+# apt.repo_key_restore@1
+bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent apt repo-key-restore *
 # certbot.key_type@1
 bifrost ALL=(root) NOPASSWD: /usr/local/bin/bifrost-agent certbot key-type *
 # certbot.key_type_restore@1

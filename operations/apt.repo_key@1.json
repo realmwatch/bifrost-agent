@@ -1,0 +1,110 @@
+{
+  "name": "apt.repo_key",
+  "version": 1,
+  "description": "Rotate one apt repository's signing key, for example after the vendor revoked the old key and re-signed the repository with a new one, so apt-get update fails with NO_PUBKEY. The job carries the whole definition. It refuses while apt or dpkg holds its lock, downloads key_url over https only (https redirects only, 1 MiB, 30 seconds), and parses it itself (armored, CRC-24 checked, or binary): it must hold exactly one version 4 primary key whose full fingerprint is fpr (key IDs never count). It writes that key, dearmored, to keyring_path (root:root 0644), then in /etc/apt/sources.list and /etc/apt/sources.list.d/*.list and *.sources sets signed-by (one-line) or Signed-By (deb822, replacing an inline key) to keyring_path on every enabled entry whose URI is under repo_uri_prefix (same host, http or https, path on a segment boundary), keeping every other option, and drops matching entries that then duplicate another; it refuses when no source matches. It takes every key whose primary or subkey fingerprint is in compromised_fprs out of /etc/apt/trusted.gpg, /etc/apt/trusted.gpg.d/*.gpg and *.asc, /etc/apt/keyrings and every keyring a source's signed-by names: a keyring holding only such keys is deleted, one holding others too is rewritten without them; files it can't parse (a keybox) are left alone and reported. Never apt-key, gpg, trusted=yes or allow-insecure. Everything changed is backed up under /var/backups/apt-repo-key. Then apt-get update of each sources file with a matching entry must verify the repository (a NO_PUBKEY, Missing key, EXPKEYSIG, BADSIG or not signed line for it fails; those lines for other repositories are reported as unrelated_auth, not failures), and no keyring apt trusts may still hold a compromised key. On failure the sources files and keyring_path are put back, but never with a compromised key in them. It installs, upgrades and restarts nothing. Its last output line is 'result: ' and a JSON object.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "rev",
+      "repo_uri_prefix",
+      "key_url",
+      "fpr",
+      "compromised_fprs",
+      "keyring_path"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The rotation's id, a slug naming this key change (for example the repository and year). apt.repo_key_restore finds the backup by it.",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "maxLength": 64
+      },
+      "rev": {
+        "type": "integer",
+        "description": "The revision of this rotation's definition, recorded in the backup.",
+        "minimum": 1,
+        "maximum": 1000000
+      },
+      "repo_uri_prefix": {
+        "type": "string",
+        "description": "The repository's URI prefix, such as https://packages.example.com/deb. Source entries whose URI has this host (any case, http or https) and a path equal to or under this path match.",
+        "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?$",
+        "maxLength": 512
+      },
+      "key_url": {
+        "type": "string",
+        "description": "Where the new key is published, over https, such as https://packages.example.com/gpg.",
+        "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?$",
+        "maxLength": 512
+      },
+      "fpr": {
+        "type": "string",
+        "description": "The new key's full v4 fingerprint, 40 uppercase hex digits.",
+        "pattern": "^[0-9A-F]{40}$",
+        "maxLength": 40
+      },
+      "compromised_fprs": {
+        "type": "array",
+        "description": "Full v4 fingerprints (primary or subkey) of keys to take out of every keyring apt trusts. May be empty; may not include fpr.",
+        "minItems": 0,
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "description": "A full v4 fingerprint, 40 uppercase hex digits.",
+          "pattern": "^[0-9A-F]{40}$",
+          "maxLength": 40
+        }
+      },
+      "keyring_path": {
+        "type": "string",
+        "description": "Where to write the new key: a .gpg file in /usr/share/keyrings or /etc/apt/keyrings, such as /usr/share/keyrings/example-archive-keyring.gpg.",
+        "pattern": "^/(usr/share/keyrings|etc/apt/keyrings)/[A-Za-z0-9][A-Za-z0-9._-]{0,100}\\.gpg$",
+        "maxLength": 130
+      }
+    }
+  },
+  "rollback": "apt.repo_key_restore",
+  "irreversible": false,
+  "health_check": "apt-get update verifies the repository with the new key, every matching source names keyring_path, and no keyring apt trusts holds a compromised key; otherwise the sources are put back.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "apt",
+        "repo-key",
+        "{id}",
+        "{rev}",
+        "{repo_uri_prefix}",
+        "{key_url}",
+        "{fpr}",
+        "{keyring_path}",
+        "{*compromised_fprs}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "apt",
+        "repo-key",
+        "{id}",
+        "{rev}",
+        "{repo_uri_prefix}",
+        "{key_url}",
+        "{fpr}",
+        "{keyring_path}",
+        "{*compromised_fprs}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent apt repo-key *",
+      "dnf": "/usr/local/bin/bifrost-agent apt repo-key *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

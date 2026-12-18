@@ -14,10 +14,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/realmwatch/bifrost-agent/internal/aptkeyops"
 	"github.com/realmwatch/bifrost-agent/internal/catalog"
 	"github.com/realmwatch/bifrost-agent/internal/certbotops"
 	"github.com/realmwatch/bifrost-agent/internal/config"
@@ -123,6 +125,14 @@ Commands:
   ssh hostkey-remove dsa | hostkey-restore dsa
                        Move an unused DSA host key to a backup, or back
                        (root).
+  apt repo-key ID REV REPO_URI_PREFIX KEY_URL FPR KEYRING [COMPROMISED_FPR...]
+                       Rotate an apt repository's signing key: install the
+                       new key, point the repository's sources at it and take
+                       compromised keys out of every keyring apt trusts
+                       (root, apt).
+  apt repo-key-restore ID
+                       Put back the sources files that apt repo-key changed
+                       (root, apt).
   release leftovers | retarget FILE | disable FILE | restore FILE | remove-obsolete PACKAGE...
                        Clean up after an in-place release upgrade (root, apt).
   kernel check RELEASE...
@@ -170,6 +180,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdKernel(rest, stdout)
 	case "release":
 		err = cmdRelease(rest, stdout)
+	case "apt":
+		err = cmdApt(rest, stdout)
 	case "nginx":
 		err = cmdNginx(rest, stdout)
 	case "ssh":
@@ -518,6 +530,38 @@ func cmdRelease(args []string, stdout io.Writer) error {
 	default:
 		return e.RemoveObsolete(ctx, args[1:])
 	}
+}
+
+// cmdApt runs the apt repository key operations through sudo:
+// apt.repo_key and apt.repo_key_restore.
+func cmdApt(args []string, stdout io.Writer) error {
+	usage := usageError{"usage: bifrost-agent apt repo-key ID REV REPO_URI_PREFIX KEY_URL FPR KEYRING [COMPROMISED_FPR...] | repo-key-restore ID"}
+	n := len(args)
+	if !(n >= 7 && n <= 7+aptkeyops.MaxCompromised && args[0] == "repo-key" || n == 2 && args[0] == "repo-key-restore") {
+		return usage
+	}
+	if err := aptkeyops.ValidID(args[1]); err != nil {
+		return usageError{err.Error()}
+	}
+	var p aptkeyops.Params
+	if args[0] == "repo-key" {
+		rev, err := strconv.Atoi(args[2])
+		if err != nil {
+			return usageError{"rev " + strconv.Quote(args[2]) + " isn't an integer"}
+		}
+		p = aptkeyops.Params{ID: args[1], Rev: rev, RepoURIPrefix: args[3], KeyURL: args[4], Fpr: args[5], KeyringPath: args[6], CompromisedFprs: args[7:]}
+		if err := p.Validate(); err != nil {
+			return usageError{err.Error()}
+		}
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("apt " + args[0] + " must run as root")
+	}
+	e := aptkeyops.NewEnv(runner.Exec{}, stdout)
+	if args[0] == "repo-key" {
+		return e.RepoKey(context.Background(), p)
+	}
+	return e.RepoKeyRestore(context.Background(), args[1])
 }
 
 type usageError struct{ msg string }

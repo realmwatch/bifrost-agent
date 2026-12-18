@@ -51,6 +51,8 @@ var CompiledBatchApproval = BatchList{
 		// From v0.24.0.
 		"nginx.tls_pq@1", "nginx.tls_pq_restore@1", "ssh.pq_kex@1", "ssh.pq_kex_restore@1",
 		"certbot.key_type@1", "certbot.key_type_restore@1", "nginx.tls_log@1", "nginx.tls_log_remove@1",
+		// From v0.25.0.
+		"apt.repo_key@1", "apt.repo_key_restore@1",
 	},
 	Rollback: []string{
 		"package.install@1", "package.hold@1", "package.unhold@1",
@@ -61,6 +63,7 @@ var CompiledBatchApproval = BatchList{
 		"nodejs.restore@1", "nodejs.switch_site@1", "nodejs.default_switch@1",
 		"nginx.tls_restore@1", "ssh.hostkey_restore@1", "ssh.crypto_restore@1",
 		"nginx.tls_pq_restore@1", "ssh.pq_kex_restore@1", "certbot.key_type_restore@1", "nginx.tls_log_remove@1",
+		"apt.repo_key_restore@1",
 	},
 }
 
