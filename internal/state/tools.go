@@ -272,8 +272,12 @@ func (e *Env) refreshLists(ctx context.Context) error {
 
 // aptProblems keeps apt's error and warning lines (E: and W:), which name
 // the repository that failed, and drops the indented hash detail after them,
-// which would otherwise push those lines out of the tail. Without any, it's
-// the tail of stderr.
+// which would otherwise push those lines out of the tail. Lines saying a
+// repository's signature couldn't be verified (NO_PUBKEY, EXPKEYSIG,
+// BADSIG, sqv's "Missing key", "is not signed") are kept first, so the hub
+// can tell which repositories fail authentication; the rest fill what's
+// left of aptProblemsBytes, in apt's order. Without any, it's the tail of
+// stderr.
 func aptProblems(s string) string {
 	kept := []string{}
 	for _, line := range lines(s) {
@@ -285,11 +289,45 @@ func aptProblems(s string) string {
 	if len(kept) == 0 {
 		return stderrTail(s)
 	}
-	out := redact.String(strings.Join(kept, "\n"))
-	if len(out) > stderrTailBytes {
-		out = strings.ToValidUTF8(out[:stderrTailBytes], "") + " …"
+	for i, line := range kept {
+		line = redact.String(line)
+		if len(line) > aptLineBytes {
+			line = strings.ToValidUTF8(line[:aptLineBytes], "") + " …"
+		}
+		kept[i] = line
 	}
-	return out
+	keep := make([]bool, len(kept))
+	budget := aptProblemsBytes
+	for _, auth := range []bool{true, false} {
+		for i, line := range kept {
+			if keep[i] || aptAuthLine(line) != auth || len(line)+1 > budget {
+				continue
+			}
+			keep[i] = true
+			budget -= len(line) + 1
+		}
+	}
+	out := []string{}
+	for i, line := range kept {
+		if keep[i] {
+			out = append(out, line)
+		}
+	}
+	if n := len(kept) - len(out); n > 0 {
+		out = append(out, fmt.Sprintf("… and %d more line(s)", n))
+	}
+	return strings.Join(out, "\n")
+}
+
+// aptAuthLine reports whether an apt line says a repository's signature
+// couldn't be verified.
+func aptAuthLine(line string) bool {
+	for _, s := range []string{"NO_PUBKEY", "EXPKEYSIG", "BADSIG", "Missing key", "is not signed"} {
+		if strings.Contains(line, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // unitOf is the systemd unit a process runs in, from /proc/<pid>/cgroup,

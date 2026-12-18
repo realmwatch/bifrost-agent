@@ -56,6 +56,22 @@ func TestCommands(t *testing.T) {
 	if code, _, errOut := runCLI("certbot", "key-type-restore", "../etc"); code != ExitUsage || !strings.Contains(errOut, "isn't a certbot certificate name") {
 		t.Fatalf("= %d %q", code, errOut)
 	}
+	fpr := strings.Repeat("B", 40)
+	for _, args := range [][]string{{"apt"}, {"apt", "repo-key", "repo"}, {"apt", "repo-key-restore"}, {"apt", "repo-key-restore", "repo", "x"}, {"apt", "bogus", "repo"}} {
+		if code, _, errOut := runCLI(args...); code != ExitUsage || !strings.Contains(errOut, "usage: bifrost-agent apt") {
+			t.Fatalf("%v = %d %q", args, code, errOut)
+		}
+	}
+	for args, want := range map[string]string{
+		"apt repo-key-restore ../x": "isn't an apt.repo_key id",
+		"apt repo-key repo x https://packages.example.com/deb https://packages.example.com/gpg " + fpr + " /etc/apt/keyrings/repo.gpg":        "isn't an integer",
+		"apt repo-key repo 1 http://packages.example.com/deb https://packages.example.com/gpg " + fpr + " /etc/apt/keyrings/repo.gpg":         "isn't an https URL",
+		"apt repo-key repo 1 https://packages.example.com/deb https://packages.example.com/gpg " + fpr + " /etc/apt/keyrings/repo.gpg " + fpr: "also listed as compromised",
+	} {
+		if code, _, errOut := runCLI(strings.Fields(args)...); code != ExitUsage || !strings.Contains(errOut, want) {
+			t.Fatalf("%s = %d %q", args, code, errOut)
+		}
+	}
 	code, out, _ := runCLI("operations", "export")
 	var doc map[string]any
 	if code != 0 || json.Unmarshal([]byte(out), &doc) != nil || doc["catalog_version"] != version.Version {

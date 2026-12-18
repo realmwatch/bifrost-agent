@@ -1,0 +1,50 @@
+{
+  "name": "apt.repo_key_restore",
+  "version": 1,
+  "description": "Rollback of apt.repo_key: from the newest unrestored backup with that id, put the sources files back as they were, refusing (changing nothing) if any has changed since. The keyring apt.repo_key wrote stays (it holds only the new key), and keyrings it deleted or took compromised keys out of are never put back with those keys. Then it refreshes the restored files and reports what apt-get update says, without failing on it. Does nothing when there's no backup.",
+  "min_tier": "high",
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The rotation's id, a slug naming this key change (for example the repository and year). apt.repo_key_restore finds the backup by it.",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "maxLength": 64
+      }
+    }
+  },
+  "rollback": null,
+  "irreversible": false,
+  "health_check": "The sources files are back as they were.",
+  "files_written": [],
+  "agent": {
+    "privileged": true,
+    "argv": {
+      "apt": [
+        "/usr/local/bin/bifrost-agent",
+        "apt",
+        "repo-key-restore",
+        "{id}"
+      ],
+      "dnf": [
+        "/usr/local/bin/bifrost-agent",
+        "apt",
+        "repo-key-restore",
+        "{id}"
+      ]
+    },
+    "sudo": {
+      "apt": "/usr/local/bin/bifrost-agent apt repo-key-restore *",
+      "dnf": "/usr/local/bin/bifrost-agent apt repo-key-restore *"
+    },
+    "health": {
+      "check": "exit_status",
+      "args": {}
+    }
+  }
+}

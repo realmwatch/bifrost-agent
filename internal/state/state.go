@@ -124,6 +124,10 @@ func (e *Env) runOK(ctx context.Context, argv ...string) (string, error) {
 const (
 	stderrTailLines = 5
 	stderrTailBytes = 1000
+	// aptProblemsBytes caps the apt problem lines a refresh error keeps,
+	// and aptLineBytes each line.
+	aptProblemsBytes = 4000
+	aptLineBytes     = 500
 )
 
 // stderrTail returns the last non-empty lines of stderr, redacted and capped:

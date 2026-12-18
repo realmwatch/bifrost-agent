@@ -454,9 +454,9 @@ func listItems(name string, ps *schema.Schema) (*schema.Schema, error) {
 	return p.Items, nil
 }
 
-// stringListItems checks a string list param: required, bounded (minItems
-// at least 1 and a maxItems), and holding strings with an anchored pattern
-// and a maxLength.
+// stringListItems checks a string list param: required, bounded (a
+// minItems, which may be 0 so the list can fill no argument, and a
+// maxItems), and holding strings with an anchored pattern and a maxLength.
 func stringListItems(name string, ps *schema.Schema) error {
 	p, ok := ps.Properties[name]
 	if !ok {
@@ -472,8 +472,8 @@ func stringListItems(name string, ps *schema.Schema) error {
 	if src := items.Pattern.String(); !strings.HasPrefix(src, "^") || !strings.HasSuffix(src, "$") {
 		return fmt.Errorf("items of {*%s} need a pattern anchored with ^ and $", name)
 	}
-	if p.MinItems == nil || *p.MinItems < 1 || p.MaxItems == nil {
-		return fmt.Errorf("{*%s} needs minItems of at least 1 and a maxItems", name)
+	if p.MinItems == nil || *p.MinItems < 0 || p.MaxItems == nil {
+		return fmt.Errorf("{*%s} needs a minItems and a maxItems", name)
 	}
 	if !isRequired(ps, name) {
 		return fmt.Errorf("{*%s} must be a required param", name)
@@ -670,7 +670,7 @@ func (d *Definition) Expand(pm string, params map[string]any) (*Expanded, error)
 	if !ok {
 		return nil, fmt.Errorf("%s has no argv for package manager %q", d.Key(), pm)
 	}
-	argv, err := fill(tmpl, params)
+	argv, err := d.fill(tmpl, params)
 	if err != nil {
 		return nil, err
 	}
@@ -684,7 +684,7 @@ func (d *Definition) ExpandDryRun(pm string, params map[string]any) (*Expanded, 
 	if !ok {
 		return nil, fmt.Errorf("%s has no dry run for %s", d.Key(), pm)
 	}
-	argv, err := fill(tmpl, params)
+	argv, err := d.fill(tmpl, params)
 	if err != nil {
 		return nil, err
 	}
@@ -751,6 +751,22 @@ func (d *Definition) envFor(pm string) []string {
 	return out
 }
 
+// fill checks each string list holds at least its minItems, again, then
+// fills the template.
+func (d *Definition) fill(tmpl []string, params map[string]any) ([]string, error) {
+	for _, el := range tmpl {
+		m := eachRe.FindStringSubmatch(el)
+		if m == nil {
+			continue
+		}
+		items, _ := params[m[1]].([]any)
+		if p := d.Params.Properties[m[1]]; p == nil || p.MinItems == nil || len(items) < *p.MinItems {
+			return nil, fmt.Errorf("param %q has fewer items than its minItems", m[1])
+		}
+	}
+	return fill(tmpl, params)
+}
+
 func fill(tmpl []string, params map[string]any) ([]string, error) {
 	out := make([]string, 0, len(tmpl))
 	for _, el := range tmpl {
@@ -773,9 +789,11 @@ func fill(tmpl []string, params map[string]any) ([]string, error) {
 			continue
 		}
 		if m := eachRe.FindStringSubmatch(el); m != nil {
+			// The schema's minItems, already checked, says whether it may
+			// be empty.
 			items, ok := params[m[1]].([]any)
-			if !ok || len(items) == 0 {
-				return nil, fmt.Errorf("param %q must be a non-empty list", m[1])
+			if !ok {
+				return nil, fmt.Errorf("param %q must be a list", m[1])
 			}
 			for i, item := range items {
 				s, ok := item.(string)

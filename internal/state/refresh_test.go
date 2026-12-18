@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,5 +139,40 @@ func TestRefreshKeepsTheLinesNamingTheFailedRepository(t *testing.T) {
 	}
 	if strings.Contains(got, "SHA256:") {
 		t.Errorf("refresh error keeps the hash detail:\n%s", got)
+	}
+}
+
+func TestRefreshKeepsTheAuthenticationLines(t *testing.T) {
+	var b strings.Builder
+	// Enough unrelated warnings to fill the budget before the auth lines.
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&b, "W: Target Packages (main/binary-amd64/Packages) is configured multiple times in /etc/apt/sources.list:%d and /etc/apt/sources.list.d/dup.list:%d\n", i, i)
+	}
+	auth := []string{
+		"W: GPG error: https://packages.example.com/deb bookworm InRelease: The following signatures couldn't be verified because the public key is not available: NO_PUBKEY 0123456789ABCDEF",
+		"E: The repository 'https://packages.example.com/deb bookworm InRelease' is not signed.",
+		"W: OpenPGP signature verification failed: https://third.example.org/repo noble InRelease: Sub-process /usr/bin/sqv returned an error code (1), error message is: Missing key 0123456789ABCDEF0123456789ABCDEF01234567, which is needed to verify signature.",
+		"W: GPG error: https://other.example.net/apt stable InRelease: The following signatures were invalid: EXPKEYSIG 1111111111111111 Example",
+		"W: GPG error: https://old.example.net/apt stable InRelease: The following signatures were invalid: BADSIG 2222222222222222 Example",
+	}
+	for _, l := range auth {
+		b.WriteString(l + "\n")
+	}
+	got := aptProblems(b.String())
+	for _, l := range auth {
+		if !strings.Contains(got, l) {
+			t.Errorf("lacks %q", l)
+		}
+	}
+	if len(got) > aptProblemsBytes+100 || !strings.Contains(got, "more line(s)") || !strings.Contains(got, "configured multiple times") {
+		t.Errorf("len %d:\n%s", len(got), got)
+	}
+	// apt's order is kept.
+	if strings.Index(got, "NO_PUBKEY") > strings.Index(got, "is not signed") || strings.Index(got, "configured multiple times") > strings.Index(got, "NO_PUBKEY") {
+		t.Errorf("order:\n%s", got)
+	}
+	long := "W: GPG error: https://packages.example.com/deb x: NO_PUBKEY " + strings.Repeat("A", 1000)
+	if got := aptProblems(long); len(got) > aptLineBytes+10 || !strings.HasPrefix(got, "W: GPG error") {
+		t.Errorf("long line kept as %d bytes", len(got))
 	}
 }
